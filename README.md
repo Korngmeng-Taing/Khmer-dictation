@@ -31,7 +31,7 @@ FastAPI Backend (:8000) ──► Persistent Audio Dir (./audio/generated/*.wav)
 PostgreSQL 16 (:5432, persistent volume khmerdictation_pgdata)
 
 Offline Pipelines (scripts/):
-  • Data Prep: DDD Khmer Speech + Khmer Lexicon (Pandas) ──► data/processed/exercises.json
+  • Data Prep: Khmer Lexicon (Pandas) ──► data/processed/exercises.json
   • TTS Audio: VoxPocket-TTS-Khmer (Colab / local) ──► audio/generated/{exercise_id}.wav + manifest.json
 ```
 
@@ -49,20 +49,14 @@ Offline Pipelines (scripts/):
 
 ## Dataset Sources & Attribution
 
-1. **DDD Khmer Speech Dataset**
-   - Source: [`KrorngAI/DDD-Cambodia-khmer-speech-dataset-parquet-000-159-en-translate`](https://huggingface.co/datasets/KrorngAI/DDD-Cambodia-khmer-speech-dataset-parquet-000-159-en-translate)
-   - License: `CC-BY-SA-4.0`
-   - Attribution: **Digital Divide Data Cambodia (DDD-Cambodia)**; English translations via **TranslateKH** (KHUN Kimang).
-   - Note: Only transcript and metadata columns are extracted; original DDD audio is never downloaded or used for TTS training.
-
-2. **Khmer Lexicon Dataset**
+1. **Khmer Lexicon Dataset**
    - Source: [`khopilot/khmer-lexicon`](https://huggingface.co/datasets/khopilot/khmer-lexicon)
    - License: `CC-BY-4.0`
    - Access: **Gated on Hugging Face**. Accept the dataset terms on Hugging Face and set `HF_TOKEN=hf_...` in `.env` before downloading.
 
-3. **Pretrained TTS Model**
+2. **Pretrained TTS Model**
    - Model: [`muyleanging/VoxPocket-TTS-Khmer`](https://huggingface.co/muyleanging/VoxPocket-TTS-Khmer) (`Apache-2.0`, built on `openbmb/VoxCPM1.5`).
-   - Used strictly for offline inference; never trained or fine-tuned on DDD audio.
+   - Used strictly for offline inference.
 
 ---
 
@@ -143,10 +137,10 @@ Copy-Item .\data\curated\custom_exercises.template.csv .\data\curated\custom_exe
 python .\scripts\prepare_custom_csv.py
 ```
 
-**Option B — Public/Gated Hugging Face Datasets (DDD Khmer Speech + Khmer Lexicon):**
+**Option B — Hugging Face Datasets (Khmer Lexicon):**
 
 ```powershell
-python .\scripts\download_data.py --max-ddd-shards 4 --allow-gated-skip
+python .\scripts\download_data.py --allow-gated-skip
 python .\scripts\prepare_data.py
 ```
 
@@ -215,7 +209,7 @@ npm run build
 
 ## Known Limitations & Future Improvements
 
-- **Gated Lexicon Access**: `khopilot/khmer-lexicon` requires an authenticated Hugging Face `HF_TOKEN` after accepting dataset terms; until supplied, only DDD sentence exercises are populated.
+- **Gated Lexicon Access**: `khopilot/khmer-lexicon` requires an authenticated Hugging Face `HF_TOKEN` after accepting dataset terms; until supplied, no gated dataset exercises are populated.
 - **Audio Generation**: Batch VoxPocket audio generation is intended for Google Colab GPU (`scripts/colab_generate_tts.ipynb`); exercises without generated `.wav` files in `audio/generated/` display an `"Audio Not Generated Yet"` notice rather than failing.
 - **Cross-Device Continuity**: Anonymous `localStorage` sessions do not transfer across different browsers/devices; `learning_sessions` includes a nullable `future_account_ref` column for optional future account linking.
 - **Khmer Evaluation**: Character-level comparison cannot automatically accept regional spelling variants unless normalized externally (see [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md)).
