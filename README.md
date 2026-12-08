@@ -1,6 +1,6 @@
 # KhmerDictation
 
-[![GitHub Repo](https://img.shields.io/badge/GitHub-Khmer--Dictionary-blue?logo=github)](https://github.com/Korngmeng-Taing/Khmer-dictionary)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Khmer--Dictation-blue?logo=github)](https://github.com/Korngmeng-Taing/Khmer-dictation)
 
 **KhmerDictation** is a web-based Khmer listening, dictation, and spelling evaluation platform. Students listen to prerecorded Khmer audio, type what they hear in Khmer Unicode, submit their answers, and receive automatic character-level spelling feedback—immediately, without registration or login.
 
@@ -224,7 +224,7 @@ npm run build
 
 ## Contributing
 
-Contributions are welcome! Please open an issue or pull request on [GitHub](https://github.com/Korngmeng-Taing/Khmer-dictionary).
+Contributions are welcome! Please open an issue or pull request on [GitHub](https://github.com/Korngmeng-Taing/Khmer-dictation).
 
 1. Fork the repo
 2. Create a feature branch (`git checkout -b feature/your-feature`)
