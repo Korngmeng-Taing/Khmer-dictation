@@ -49,14 +49,7 @@ Offline Pipelines (scripts/):
 
 ## Dataset Sources & Attribution
 
-1. **Khmer Lexicon Dataset**
-   - Source: [`khopilot/khmer-lexicon`](https://huggingface.co/datasets/khopilot/khmer-lexicon)
-   - License: `CC-BY-4.0`
-   - Access: **Gated on Hugging Face**. Accept the dataset terms on Hugging Face and set `HF_TOKEN=hf_...` in `.env` before downloading.
-
-2. **Pretrained TTS Model**
-   - Model: [`muyleanging/VoxPocket-TTS-Khmer`](https://huggingface.co/muyleanging/VoxPocket-TTS-Khmer) (`Apache-2.0`, built on `openbmb/VoxCPM1.5`).
-   - Used strictly for offline inference.
+The project uses prepared/custom Khmer vocabulary and sentence datasets. Exercises are curated from local CSV templates in `data/curated/` and processed into `data/processed/exercises.json` via the data preparation pipeline. No external gated datasets or pretrained TTS models are required.
 
 ---
 
@@ -72,7 +65,6 @@ Key variables:
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_PORT`, `DATABASE_URL`
 - `APP_NAME`, `APP_ENV`, `LOG_LEVEL`, `CORS_ORIGINS`, `AUDIO_DIR`
 - `FRONTEND_PORT`, `VITE_API_BASE_URL`
-- `HF_TOKEN` (required only for downloading gated `khopilot/khmer-lexicon`)
 
 ---
 
@@ -209,8 +201,7 @@ npm run build
 
 ## Known Limitations & Future Improvements
 
-- **Gated Lexicon Access**: `khopilot/khmer-lexicon` requires an authenticated Hugging Face `HF_TOKEN` after accepting dataset terms; until supplied, no gated dataset exercises are populated.
-- **Audio Generation**: Batch VoxPocket audio generation is intended for Google Colab GPU (`scripts/colab_generate_tts.ipynb`); exercises without generated `.wav` files in `audio/generated/` display an `"Audio Not Generated Yet"` notice rather than failing.
+- **Audio Generation**: Batch TTS audio generation is intended for Google Colab GPU (`scripts/colab_generate_tts.ipynb`); exercises without generated `.wav` files in `audio/generated/` display an `"Audio Not Generated Yet"` notice rather than failing.
 - **Cross-Device Continuity**: Anonymous `localStorage` sessions do not transfer across different browsers/devices; `learning_sessions` includes a nullable `future_account_ref` column for optional future account linking.
 - **Khmer Evaluation**: Character-level comparison cannot automatically accept regional spelling variants unless normalized externally (see [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md)).
 
