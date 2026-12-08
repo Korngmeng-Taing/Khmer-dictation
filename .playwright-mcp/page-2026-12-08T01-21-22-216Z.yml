@@ -1,0 +1,35 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e5]:
+      - link "ខ្មែរ KhmerDictation" [ref=e6] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e7]: ខ្មែរ
+        - generic [ref=e8]: KhmerDictation
+      - generic [ref=e10]:
+        - navigation [ref=e11]:
+          - link "Practice" [ref=e12] [cursor=pointer]:
+            - /url: /
+          - link "Progress" [ref=e13] [cursor=pointer]:
+            - /url: /progress
+        - group "Interface language" [ref=e14]:
+          - button "EN" [ref=e15] [cursor=pointer]
+          - button "ខ្មែរ" [ref=e16] [cursor=pointer]
+  - main [ref=e17]:
+    - generic [ref=e18]:
+      - generic [ref=e19]:
+        - generic [ref=e20]:
+          - heading "Khmer Dictation Studio" [level=1] [ref=e21]
+          - paragraph [ref=e22]: Listen to spoken Khmer, type what you hear, and get instant character-level feedback.
+        - button "Quick Random Practice" [ref=e23] [cursor=pointer]
+      - generic [ref=e24]:
+        - group "Exercise type" [ref=e25]:
+          - button "All" [ref=e26] [cursor=pointer]
+          - button "Vocabulary" [ref=e27] [cursor=pointer]
+          - button "Sentences" [ref=e28] [cursor=pointer]
+        - group "Difficulty filter" [ref=e29]:
+          - button "All Levels" [ref=e30] [cursor=pointer]
+          - button "Beginner" [ref=e31] [cursor=pointer]
+          - button "Intermediate" [ref=e32] [cursor=pointer]
+          - button "Advanced" [ref=e33] [cursor=pointer]
+  - contentinfo [ref=e41]:
+    - generic [ref=e42]: Saved automatically in this browser · No account required

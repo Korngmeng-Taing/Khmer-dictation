@@ -1,0 +1,9 @@
+# Install PyTorch (CUDA 12.4 wheel on Windows if GPU available, or CPU fallback):
+#   pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu124
+voxcpm==2.0.3
+khmer-nltk==1.6
+soundfile>=0.12.1
+numpy>=1.26.0
+huggingface_hub>=0.27.1
+python-dotenv>=1.0.1
+pytest>=8.3.4

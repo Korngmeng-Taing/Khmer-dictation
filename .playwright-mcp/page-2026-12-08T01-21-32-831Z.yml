@@ -1,0 +1,21 @@
+- generic [ref=f1e3]:
+  - banner [ref=f1e4]:
+    - generic [ref=f1e5]:
+      - link "ខ្មែរ KhmerDictation" [ref=f1e6] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f1e7]: ខ្មែរ
+        - generic [ref=f1e8]: KhmerDictation
+      - generic [ref=f1e10]:
+        - navigation [ref=f1e11]:
+          - link "Practice" [ref=f1e12] [cursor=pointer]:
+            - /url: /
+          - link "Progress" [ref=f1e13] [cursor=pointer]:
+            - /url: /progress
+        - group "Interface language" [ref=f1e14]:
+          - button "EN" [ref=f1e15] [cursor=pointer]
+          - button "ខ្មែរ" [ref=f1e16] [cursor=pointer]
+  - main [ref=f1e17]:
+    - link "← All Exercises" [ref=f1e20] [cursor=pointer]:
+      - /url: /
+  - contentinfo [ref=f1e22]:
+    - generic [ref=f1e23]: Saved automatically in this browser · No account required

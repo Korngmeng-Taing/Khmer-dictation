@@ -1,0 +1,121 @@
+- generic [ref=f1e61]:
+  - banner [ref=f1e62]:
+    - generic [ref=f1e63]:
+      - link "ខ្មែរ KhmerDictation" [ref=f1e64] [cursor=pointer]:
+        - /url: /
+        - generic [ref=f1e65]: ខ្មែរ
+        - generic [ref=f1e66]: KhmerDictation
+      - generic [ref=f1e68]:
+        - navigation [ref=f1e69]:
+          - link "Practice" [ref=f1e70] [cursor=pointer]:
+            - /url: /
+          - link "Progress" [ref=f1e71] [cursor=pointer]:
+            - /url: /progress
+        - group "Interface language" [ref=f1e72]:
+          - button "EN" [ref=f1e73] [cursor=pointer]
+          - button "ខ្មែរ" [ref=f1e74] [cursor=pointer]
+  - main [ref=f1e75]:
+    - generic [ref=f1e76]:
+      - generic [ref=f1e77]:
+        - generic [ref=f1e78]:
+          - link "← Exercises" [ref=f1e79] [cursor=pointer]:
+            - /url: /
+          - generic [ref=f1e80]: /
+          - heading "Sentence Result" [level=1] [ref=f1e81]
+        - generic [ref=f1e82]: Beginner
+      - generic [ref=f1e83]:
+        - generic [ref=f1e84]:
+          - generic [ref=f1e85]:
+            - paragraph [ref=f1e86]: Accuracy
+            - paragraph [ref=f1e87]: 12.0%
+            - paragraph [ref=f1e88]: CER 88.00% · 25 chars
+          - generic [ref=f1e89]:
+            - generic [ref=f1e90]:
+              - paragraph [ref=f1e91]: Wrong
+              - paragraph [ref=f1e92]: "3"
+            - generic [ref=f1e93]:
+              - paragraph [ref=f1e94]: Missing
+              - paragraph [ref=f1e95]: "19"
+            - generic [ref=f1e96]:
+              - paragraph [ref=f1e97]: Extra
+              - paragraph [ref=f1e98]: "0"
+        - generic [ref=f1e99]:
+          - generic [ref=f1e100]:
+            - heading "Your Answer" [level=3] [ref=f1e101]
+            - paragraph [ref=f1e102]: សួស្តី
+          - generic [ref=f1e103]:
+            - heading "Correct Answer" [level=3] [ref=f1e104]
+            - paragraph [ref=f1e105]: ខ្ញុំចូលចិត្តផឹកទឹកស្អាត។
+        - generic [ref=f1e106]:
+          - generic [ref=f1e107]:
+            - heading "Character Breakdown" [level=3] [ref=f1e108]
+            - generic [ref=f1e109]:
+              - generic [ref=f1e110]: Correct (3)
+              - generic [ref=f1e112]: Wrong (3)
+              - generic [ref=f1e114]: Missing (19)
+              - generic [ref=f1e116]: Extra (0)
+          - generic [ref=f1e118]:
+            - generic [ref=f1e119]: +ខ
+            - generic [ref=f1e120]: +្
+            - generic [ref=f1e121]: +ញ
+            - generic [ref=f1e122]: +ុ
+            - generic [ref=f1e123]: +ំ
+            - generic [ref=f1e124]: +ច
+            - generic [ref=f1e125]: +ូ
+            - generic [ref=f1e126]: +ល
+            - generic [ref=f1e127]: +ច
+            - generic [ref=f1e128]: +ិ
+            - generic [ref=f1e129]: +ត
+            - generic [ref=f1e130]: +្
+            - generic [ref=f1e131]: +ត
+            - generic [ref=f1e132]: +ផ
+            - generic [ref=f1e133]: +ឹ
+            - generic [ref=f1e134]: +ក
+            - generic [ref=f1e135]: +ទ
+            - generic [ref=f1e136]:
+              - text: ស →
+              - strong [ref=f1e137]: ឹ
+            - generic [ref=f1e138]:
+              - text: ួ →
+              - strong [ref=f1e139]: ក
+            - generic [ref=f1e140]: ស
+            - generic [ref=f1e141]: ្
+            - generic [ref=f1e142]: +អ
+            - generic [ref=f1e143]: +ា
+            - generic [ref=f1e144]: ត
+            - generic [ref=f1e145]:
+              - text: ី →
+              - strong [ref=f1e146]: ។
+          - generic [ref=f1e147]:
+            - generic [ref=f1e148]:
+              - heading "Incorrect (3)" [level=4] [ref=f1e149]
+              - list [ref=f1e150]:
+                - listitem [ref=f1e151]:
+                  - text: ស →
+                  - strong [ref=f1e152]: ឹ (Vowel oe)
+                - listitem [ref=f1e153]:
+                  - text: ួ (Vowel ua) →
+                  - strong [ref=f1e154]: ក
+                - listitem [ref=f1e155]:
+                  - text: ី (Vowel ii) →
+                  - strong [ref=f1e156]: ។
+            - generic [ref=f1e157]:
+              - heading "Missing (19)" [level=4] [ref=f1e158]
+              - list [ref=f1e159]:
+                - listitem [ref=f1e160]: ខ
+                - listitem [ref=f1e161]: ្ (Coeng subscript)
+                - listitem [ref=f1e162]: ញ
+                - listitem [ref=f1e163]: ុ (Vowel u)
+                - listitem [ref=f1e164]: ំ (Nikahit)
+                - listitem [ref=f1e165]: ច
+                - listitem [ref=f1e166]: ូ (Vowel uu)
+                - listitem [ref=f1e167]: ល
+                - listitem [ref=f1e168]: ច
+                - listitem [ref=f1e169]: ិ (Vowel i)
+                - listitem [ref=f1e170]: ត
+                - listitem [ref=f1e171]: ្ (Coeng subscript)
+        - generic [ref=f1e172]:
+          - button "Next Exercise →" [ref=f1e173] [cursor=pointer]
+          - button "Try Again" [ref=f1e174] [cursor=pointer]
+  - contentinfo [ref=f1e175]:
+    - generic [ref=f1e176]: Saved automatically in this browser · No account required
