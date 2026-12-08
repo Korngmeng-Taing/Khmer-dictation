@@ -1,5 +1,7 @@
 # KhmerDictation
 
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Khmer--Dictionary-blue?logo=github)](https://github.com/Korngmeng-Taing/Khmer-dictionary)
+
 **KhmerDictation** is a web-based Khmer listening, dictation, and spelling evaluation platform. Students listen to prerecorded Khmer audio, type what they hear in Khmer Unicode, submit their answers, and receive automatic character-level spelling feedback—immediately, without registration or login.
 
 ---
@@ -217,3 +219,21 @@ npm run build
 - **Audio Generation**: Batch VoxPocket audio generation is intended for Google Colab GPU (`scripts/colab_generate_tts.ipynb`); exercises without generated `.wav` files in `audio/generated/` display an `"Audio Not Generated Yet"` notice rather than failing.
 - **Cross-Device Continuity**: Anonymous `localStorage` sessions do not transfer across different browsers/devices; `learning_sessions` includes a nullable `future_account_ref` column for optional future account linking.
 - **Khmer Evaluation**: Character-level comparison cannot automatically accept regional spelling variants unless normalized externally (see [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md)).
+
+---
+
+## Contributing
+
+Contributions are welcome! Please open an issue or pull request on [GitHub](https://github.com/Korngmeng-Taing/Khmer-dictionary).
+
+1. Fork the repo
+2. Create a feature branch (`git checkout -b feature/your-feature`)
+3. Commit your changes (`git commit -m "feat: add your feature"`)
+4. Push to the branch (`git push origin feature/your-feature`)
+5. Open a pull request
+
+---
+
+## License
+
+This project is for educational and open-source use. Dataset sources retain their original licenses (see [Dataset Sources & Attribution](#dataset-sources--attribution)).
