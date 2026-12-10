@@ -15,7 +15,7 @@
   - `CER = (S + D + I) / N × 100` and `Accuracy = max(0, 100 - CER)`.
   - Pinpoints correct, incorrect, missing, and additional characters alongside UAX #29 grapheme cluster diagnostics.
 - **Learning History & Real Progress Charts**: Tracks attempt history, accuracy over time, accuracy by difficulty, performance by category, and unique exercises completed directly from PostgreSQL.
-- **Offline VoxPocket TTS Pipeline**: Uses pretrained `muyleanging/VoxPocket-TTS-Khmer` offline (locally or on Google Colab GPU), never generating audio on student request.
+- **Offline VoxCPM2 TTS Pipeline**: Uses pretrained `openbmb/VoxCPM2` with zero-shot voice cloning offline (locally or on Google Colab GPU), never generating audio on student request.
 
 ---
 
@@ -32,7 +32,7 @@ PostgreSQL 16 (:5432, persistent volume khmerdictation_pgdata)
 
 Offline Pipelines (scripts/):
   • Data Prep: Khmer Lexicon (Pandas) ──► data/processed/exercises.json
-  • TTS Audio: VoxPocket-TTS-Khmer (Colab / local) ──► audio/generated/{exercise_id}.wav + manifest.json
+  • TTS Audio: openbmb/VoxCPM2 (Colab / local) ──► audio/generated/{exercise_id}.wav + manifest.json
 ```
 
 ---
@@ -49,7 +49,7 @@ Offline Pipelines (scripts/):
 
 ## Dataset Sources & Attribution
 
-The project uses prepared/custom Khmer vocabulary and sentence datasets. Exercises are curated from local CSV templates in `data/curated/` and processed into `data/processed/exercises.json` via the data preparation pipeline. No external gated datasets or pretrained TTS models are required.
+The project uses prepared/custom Khmer vocabulary and sentence datasets. Exercises are curated from local CSV templates in `data/curated/` and processed into `data/processed/exercises.json` via the data preparation pipeline. No external gated datasets are required; the offline TTS step downloads the public `openbmb/VoxCPM2` model and a curated reference voice from Hugging Face.
 
 ---
 
@@ -154,7 +154,7 @@ python .\scripts\validate_audio.py
 python .\scripts\import_to_db.py --activate-all
 ```
 
-See [`docs/VOXPOCKET_TTS.md`](docs/VOXPOCKET_TTS.md) for hardware notes.
+See [`docs/VOXCPM2_TTS.md`](docs/VOXCPM2_TTS.md) for hardware notes.
 
 ---
 
@@ -195,7 +195,7 @@ npm run build
 - [`docs/API.md`](docs/API.md) — Backend REST API reference
 - [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md) — Khmer Unicode normalization, code-point vs. grapheme analysis, and CER rules
 - [`docs/DATA_PREPARATION.md`](docs/DATA_PREPARATION.md) — Dataset schemas, licensing, and quality control
-- [`docs/VOXPOCKET_TTS.md`](docs/VOXPOCKET_TTS.md) — VoxPocket TTS inspection and Colab workflow
+- [`docs/VOXCPM2_TTS.md`](docs/VOXCPM2_TTS.md) — VoxCPM2 TTS setup, voice cloning, and Colab workflow
 
 ---
 

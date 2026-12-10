@@ -1,4 +1,4 @@
-"""VoxPocket-TTS-Khmer wrapper, text chunking, and batch audio generation."""
+"""openbmb/VoxCPM2 wrapper, text chunking, and batch audio generation."""
 
 from __future__ import annotations
 
@@ -20,37 +20,104 @@ logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_EXERCISES_JSON = PROJECT_ROOT / "data" / "processed" / "exercises.json"
 DEFAULT_AUDIO_DIR = PROJECT_ROOT / "audio" / "generated"
-DEFAULT_MODEL_ID = "muyleanging/VoxPocket-TTS-Khmer"
-DEFAULT_VOICE_DESIGN = "A young woman, clear and bright voice, cheerful tone"
+DEFAULT_MODEL_ID = "openbmb/VoxCPM2"
+DEFAULT_VOICE_SOURCE = "woman-2"
+CURATED_VOICE_REPO = "muyleanging/VoxPocket-TTS-Demo"
+CURATED_VOICES = ("woman-1", "woman-2", "man-1")
 MAX_PART_CHARS = 110
 PAUSE_SECONDS = 0.18
+VOCAB_REPEAT_PAUSE_SECONDS = 0.45
+EDGE_PAD_SECONDS = 0.35
+DEFAULT_STEPS = 12
+DEFAULT_CFG_VALUE = 2.0
+VOCAB_CFG_VALUE = 2.2
+PEAK_TARGET = 0.85
 
 KH_DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
 KH_SYLLABLE_RE = re.compile(r"[ក-ឳ](?:្[ក-ឳ]|[ា-៑៓៝])*")
 
 
 class TTSBackend(Protocol):
-    """Protocol abstracting the VoxCPM TTS model for testing and inference."""
+    """Protocol abstracting the TTS model for testing and inference."""
 
     sample_rate: int
 
-    def synthesize_chunk(self, text: str, seed: int) -> np.ndarray:
+    def synthesize_chunk(
+        self,
+        text: str,
+        seed: int,
+        *,
+        cfg_value: float | None = None,
+        retry_badcase: bool = True,
+    ) -> np.ndarray:
         """Synthesize a single short text chunk into a 1D float32 numpy waveform."""
 
 
-class VoxPocketBackend:
-    """Pretrained muyleanging/VoxPocket-TTS-Khmer inference backend via voxcpm."""
+def resolve_reference_voice(
+    voice_source: str = DEFAULT_VOICE_SOURCE,
+    ref_wav_path: str | Path | None = None,
+    prompt_text: str | None = None,
+) -> tuple[Path, str]:
+    """Resolve the reference WAV and transcript used for VoxCPM2 Ultimate Cloning.
+
+    Either a curated demo voice (``woman-1``/``woman-2``/``man-1`` downloaded from
+    the ``muyleanging/VoxPocket-TTS-Demo`` Space) or a custom ``ref_wav_path``
+    paired with its exact Khmer transcript.
+    """
+    if ref_wav_path is not None:
+        path = Path(ref_wav_path)
+        if not path.exists():
+            raise FileNotFoundError(f"Reference WAV not found: {path}")
+        text = (prompt_text or "").strip()
+        if not text:
+            raise ValueError("prompt_text is required when a custom ref_wav_path is used.")
+        return path, unicodedata.normalize("NFC", text)
+
+    if voice_source not in CURATED_VOICES:
+        raise ValueError(
+            f"Unknown voice_source '{voice_source}'. Choose one of {CURATED_VOICES} "
+            "or pass a custom ref_wav_path with prompt_text."
+        )
+
+    from huggingface_hub import hf_hub_download
+
+    wav = Path(
+        hf_hub_download(
+            repo_id=CURATED_VOICE_REPO,
+            repo_type="space",
+            filename=f"voices/{voice_source}.wav",
+        )
+    )
+    txt = Path(
+        hf_hub_download(
+            repo_id=CURATED_VOICE_REPO,
+            repo_type="space",
+            filename=f"voices/{voice_source}.txt",
+        )
+    )
+    text = unicodedata.normalize("NFC", txt.read_text(encoding="utf-8")).strip()
+    if not text:
+        raise RuntimeError(f"Empty prompt text for curated voice '{voice_source}'.")
+    return wav, text
+
+
+class VoxCPM2Backend:
+    """Pretrained openbmb/VoxCPM2 inference backend with Ultimate Cloning prompt cache."""
 
     def __init__(
         self,
         model_id: str = DEFAULT_MODEL_ID,
         device: str = "auto",
-        cfg_value: float = 2.0,
-        inference_timesteps: int = 10,
-        voice_design: str = DEFAULT_VOICE_DESIGN,
+        cfg_value: float = DEFAULT_CFG_VALUE,
+        inference_timesteps: int = DEFAULT_STEPS,
+        voice_source: str = DEFAULT_VOICE_SOURCE,
+        ref_wav_path: str | Path | None = None,
+        prompt_text: str | None = None,
+        lora_weights_path: str | None = None,
     ) -> None:
         import torch
         from voxcpm.core import VoxCPM
+        from voxcpm.model.utils import next_and_close
 
         if device == "auto":
             resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -60,8 +127,17 @@ class VoxPocketBackend:
         self.device = resolved_device
         self.cfg_value = cfg_value
         self.inference_timesteps = inference_timesteps
-        self.voice_design = voice_design.strip()
+        self.model_id = model_id
+        self.lora_weights_path = lora_weights_path
+        self.voice_source = voice_source if ref_wav_path is None else "custom"
         self._torch = torch
+        self._next_and_close = next_and_close
+
+        ref_path, ref_text = resolve_reference_voice(
+            voice_source=voice_source,
+            ref_wav_path=ref_wav_path,
+            prompt_text=prompt_text,
+        )
 
         logger.info(
             "Loading pretrained TTS model '%s' on device='%s'...",
@@ -73,30 +149,54 @@ class VoxPocketBackend:
             load_denoiser=False,
             optimize=False,
             device=resolved_device,
+            lora_weights_path=lora_weights_path,
         )
         self.sample_rate = int(self._model.tts_model.sample_rate)
-        logger.info("Loaded VoxPocket model (sample_rate=%d Hz)", self.sample_rate)
+        # Build the Ultimate Cloning prompt cache ONCE for fast, consistent batches.
+        self._prompt_cache = self._model.tts_model.build_prompt_cache(
+            prompt_text=ref_text,
+            prompt_wav_path=str(ref_path),
+            reference_wav_path=str(ref_path),
+        )
+        logger.info(
+            "Loaded %s (sample_rate=%d Hz) with '%s' cloning prompt ready",
+            model_id,
+            self.sample_rate,
+            self.voice_source,
+        )
 
-    def synthesize_chunk(self, text: str, seed: int) -> np.ndarray:
-        """Generate waveform for one short Khmer segment using designed voice prompt."""
+    def synthesize_chunk(
+        self,
+        text: str,
+        seed: int,
+        *,
+        cfg_value: float | None = None,
+        retry_badcase: bool = True,
+    ) -> np.ndarray:
+        """Generate waveform for one short Khmer segment using the cached cloning prompt."""
         self._torch.manual_seed(seed)
         if self.device == "cuda" and self._torch.cuda.is_available():
             self._torch.cuda.manual_seed_all(seed)
 
-        prompt_text = f"({self.voice_design}){text}" if self.voice_design else text
-        wav = self._model.generate(
-            text=prompt_text,
-            cfg_value=float(self.cfg_value),
+        gen = self._model.tts_model._generate_with_prompt_cache(
+            target_text=text,
+            prompt_cache=self._prompt_cache,
+            min_len=2,
+            max_len=350,
             inference_timesteps=int(self.inference_timesteps),
+            cfg_value=float(self.cfg_value if cfg_value is None else cfg_value),
+            retry_badcase=bool(retry_badcase),
+            streaming=False,
         )
-        arr = np.asarray(wav, dtype=np.float32).squeeze()
+        wav_tensor, _, _ = self._next_and_close(gen)
+        arr = np.asarray(wav_tensor.squeeze(0).cpu().numpy(), dtype=np.float32)
         if arr.ndim > 1:
             arr = arr.mean(axis=-1)
         return arr
 
 
 def prepare_tts_text(reference_text: str) -> list[str]:
-    """Prepare Khmer reference text for VoxPocket TTS without mutating stored text.
+    """Prepare Khmer reference text for VoxCPM2 without mutating stored text.
 
     Applies NFC normalization, strips zero-width spaces, expands Khmer repetition
     sign (ៗ) conservatively, and splits long sentences into <= MAX_PART_CHARS chunks.
@@ -161,7 +261,7 @@ def prepare_tts_text(reference_text: str) -> list[str]:
                 text,
             )
 
-    # Collapse whitespace between Khmer letters as recommended by VoxPocket demo
+    # Collapse whitespace between Khmer letters as recommended by the VoxCPM demo
     text = re.sub(r"(?<=[\u1780-\u17FF])\s+(?=[\u1780-\u17FF])", "", text)
     text = re.sub(r"\s+", " ", text).strip()
 
@@ -202,23 +302,45 @@ def synthesize_text(
     backend: TTSBackend,
     reference_text: str,
     seed: int = 42,
+    exercise_type: str | None = None,
 ) -> tuple[np.ndarray, int]:
-    """Synthesize full exercise text by concatenating chunk waveforms."""
+    """Synthesize full exercise text by concatenating chunk waveforms.
+
+    Vocabulary items are read twice with a short pause (matching the Colab
+    generator), and every clip is peak-normalized and edge-padded.
+    """
     parts = prepare_tts_text(reference_text)
     if not parts:
         raise ValueError("Cannot synthesize empty text")
 
+    is_vocab = exercise_type == "vocabulary"
     sr = backend.sample_rate
     gap = np.zeros(int(PAUSE_SECONDS * sr), dtype=np.float32)
     pieces: list[np.ndarray] = []
 
     for idx, part in enumerate(parts):
-        wav = backend.synthesize_chunk(part, seed=seed + idx)
+        chunk = f"{part}។" if (is_vocab and not part.endswith("។")) else part
+        wav = backend.synthesize_chunk(
+            chunk,
+            seed=seed + idx,
+            cfg_value=VOCAB_CFG_VALUE if is_vocab else None,
+            retry_badcase=not is_vocab,
+        )
         pieces.append(wav)
         if idx < len(parts) - 1:
             pieces.append(gap)
 
-    combined = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
+    core = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
+    if is_vocab:
+        repeat_gap = np.zeros(int(VOCAB_REPEAT_PAUSE_SECONDS * sr), dtype=np.float32)
+        core = np.concatenate([core, repeat_gap, core])
+
+    peak = float(np.max(np.abs(core))) if core.size else 0.0
+    if peak > 1e-4:
+        core = np.clip(core * (PEAK_TARGET / peak), -1.0, 1.0)
+
+    edge_pad = np.zeros(int(EDGE_PAD_SECONDS * sr), dtype=np.float32)
+    combined = np.concatenate([edge_pad, core, edge_pad])
     return combined, sr
 
 
@@ -267,11 +389,17 @@ def load_manifest(manifest_path: Path) -> dict[str, dict[str, Any]]:
     return {}
 
 
-def save_manifest(manifest_path: Path, records: dict[str, dict[str, Any]]) -> Path:
+def save_manifest(
+    manifest_path: Path,
+    records: dict[str, dict[str, Any]],
+    model_id: str = DEFAULT_MODEL_ID,
+    lora_weights: str | None = None,
+) -> Path:
     """Write audio generation manifest JSON safely."""
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
     payload = {
-        "model_id": DEFAULT_MODEL_ID,
+        "model_id": model_id,
+        "lora_weights": lora_weights,
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "total_records": len(records),
         "items": list(records.values()),
@@ -294,6 +422,8 @@ def generate_batch_audio(
     audio_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = audio_dir / "manifest.json"
     manifest = load_manifest(manifest_path)
+    model_id = getattr(backend, "model_id", DEFAULT_MODEL_ID)
+    lora_weights = getattr(backend, "lora_weights_path", None)
 
     counts = {"generated": 0, "skipped_existing": 0, "failed": 0}
 
@@ -317,7 +447,12 @@ def generate_batch_audio(
             continue
 
         try:
-            audio_arr, sr = synthesize_text(backend, ref_text, seed=seed + idx)
+            audio_arr, sr = synthesize_text(
+                backend,
+                ref_text,
+                seed=seed + idx,
+                exercise_type=ex.get("exercise_type"),
+            )
             if audio_arr.size == 0 or not np.isfinite(audio_arr).all():
                 raise ValueError("Synthesized waveform is empty or contains NaN/Inf")
 
@@ -353,9 +488,9 @@ def generate_batch_audio(
             manifest[ex_id] = record.to_dict()
             counts["failed"] += 1
 
-        save_manifest(manifest_path, manifest)
+        save_manifest(manifest_path, manifest, model_id=model_id, lora_weights=lora_weights)
 
-    save_manifest(manifest_path, manifest)
+    save_manifest(manifest_path, manifest, model_id=model_id, lora_weights=lora_weights)
     return {
         "manifest_path": str(manifest_path),
         "counts": counts,

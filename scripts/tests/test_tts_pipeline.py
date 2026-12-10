@@ -1,4 +1,4 @@
-"""Unit tests for the VoxPocket TTS generation and validation pipeline."""
+"""Unit tests for the VoxCPM2 TTS generation and validation pipeline."""
 
 from pathlib import Path
 
@@ -23,7 +23,14 @@ class FakeTTSBackend:
         self.calls: list[str] = []
         self.fail_on = fail_on or set()
 
-    def synthesize_chunk(self, text: str, seed: int) -> np.ndarray:
+    def synthesize_chunk(
+        self,
+        text: str,
+        seed: int,
+        *,
+        cfg_value: float | None = None,
+        retry_badcase: bool = True,
+    ) -> np.ndarray:
         if any(bad in text for bad in self.fail_on):
             raise RuntimeError("Simulated TTS failure")
         self.calls.append(text)
@@ -37,6 +44,21 @@ def test_prepare_tts_text_chunks_long_khmer_sentences() -> None:
     parts = prepare_tts_text(long_text)
     assert len(parts) >= 2
     assert all(len(p) <= 110 for p in parts)
+
+
+def test_synthesize_text_repeats_vocabulary_with_edge_padding() -> None:
+    """Vocabulary items are read twice with a pause; clips get edge padding."""
+    backend = FakeTTSBackend()
+    sentence, sr = synthesize_text(backend, "សួស្តី។")
+    vocab, vocab_sr = synthesize_text(backend, "សួស្តី។", exercise_type="vocabulary")
+
+    assert sr == vocab_sr == 44100
+    assert vocab.size > sentence.size
+    assert backend.calls[-1].endswith("។")
+    # Edge padding: 0.35s of silence on each side of every clip.
+    pad = int(0.35 * sr)
+    assert np.all(sentence[:pad] == 0.0)
+    assert np.all(sentence[-pad:] == 0.0)
 
 
 def test_generate_batch_audio_writes_wav_and_skips_unchanged(tmp_path: Path) -> None:
