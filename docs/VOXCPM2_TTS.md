@@ -9,6 +9,7 @@
   - `woman-1` — clean curated Khmer female voice #1
   - `man-1` — clean curated Khmer male voice #1
   - or a custom `--ref-wav` + `--prompt-text` pair
+- **Auditioning voices**: the Colab notebook's **Step 6** synthesizes the same sentence with every available voice (3 curated + N OpenSLR speakers from `deepdml/openslr42-khmer-tts` + optional custom WAV), plays them individually and as one combined file, and **Step 7** applies the chosen name. Set `INCLUDE_OPENSLR = False` for the curated voices only.
 - **Python & Dependencies**: Python >= 3.10 (verified on 3.12.7), `voxcpm==2.0.3`, `torch>=2.5.0`, `khmer-nltk==1.6`, `soundfile`, `numpy`, `huggingface_hub`
 - **Inference API** (built once per batch, then reused):
 
@@ -18,7 +19,7 @@ model = VoxCPM.from_pretrained(
     load_denoiser=False,
     optimize=False,
     device=...,                 # "cuda" or "cpu"
-    lora_weights_path=None,     # optional LoRA from colab_finetune_voxcpm2_lora.ipynb
+    lora_weights_path=None,     # optional LoRA adapter (not used by default)
 )
 prompt_cache = model.tts_model.build_prompt_cache(
     prompt_text=prompt_text,
@@ -43,7 +44,7 @@ model.tts_model._generate_with_prompt_cache(
   - Output peak-normalized to `0.85`, written as 16-bit PCM WAV
 - **Hardware Requirements**:
   - Inference fits on a free Colab T4 (~8 GB VRAM) and runs on CPU (slow) as fallback
-  - LoRA fine-tuning (`scripts/colab_finetune_voxcpm2_lora.ipynb`) needs an L4/A100 — it is **optional** and not used by default
+  - LoRA fine-tuning is optional and not used by default; no training is required for any workflow above
 
 ---
 
@@ -90,3 +91,5 @@ Outputs:
 
 4. Alternative Google Colab Workflow (recommended for large batches):
    Open [`scripts/colab_generate_tts.ipynb`](../scripts/colab_generate_tts.ipynb) in Google Colab (GPU runtime), upload `data/processed/exercises.json`, run all cells, and extract `audio_generated.zip` into `audio/generated/`.
+   - **Step 6** auditions every available speaker; set `VOICE_SOURCE` in **Step 7** to the one you liked.
+   - Output includes `voice_source` in `manifest.json` so the chosen speaker is recorded.
