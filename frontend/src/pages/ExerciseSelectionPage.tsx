@@ -132,8 +132,12 @@ function ExerciseSelectionPage() {
             {summary && summary.total_attempts > 0 && (
               <div className="mt-3 inline-flex flex-wrap items-center gap-3 rounded-full bg-stone-100 px-3.5 py-1 text-xs font-medium text-stone-700">
                 <span>
-                  {summary.completed_exercises}/{total || summary.completed_exercises}{" "}
-                  {lang === "km" ? "បានបញ្ចប់" : "completed"}
+                  {total} {lang === "km" ? "មាន" : "available"}
+                </span>
+                <span className="text-stone-300">•</span>
+                <span>
+                  {summary.completed_exercises}{" "}
+                  {lang === "km" ? "បានព្យាយាម" : "attempted"}
                 </span>
                 <span className="text-stone-300">•</span>
                 <span className="text-teal-800 font-semibold">
@@ -179,6 +183,7 @@ function ExerciseSelectionPage() {
                     setExerciseType(t.value);
                     setPage(1);
                   }}
+                  aria-pressed={active}
                   className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:text-sm ${
                     lang === "km" ? "font-khmer" : ""
                   } ${

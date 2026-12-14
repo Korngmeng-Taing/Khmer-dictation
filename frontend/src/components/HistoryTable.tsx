@@ -39,22 +39,26 @@ export function HistoryTable({ items }: HistoryTableProps) {
       <table className="min-w-full divide-y divide-stone-200 text-left text-sm">
         <thead className="bg-stone-50/80 text-xs font-semibold text-stone-500">
           <tr>
-            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`}>
+            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`} scope="col">
               {lang === "km" ? "ទម្រង់" : "Type"}
             </th>
-            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`}>
+            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`} scope="col">
               {lang === "km" ? "កម្រិត" : "Level"}
             </th>
-            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`}>
+            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`} scope="col">
               {lang === "km" ? "ចម្លើយរបស់អ្នក" : "Your Answer"}
             </th>
-            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`}>
+            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`} scope="col">
               {lang === "km" ? "ភាពត្រឹមត្រូវ" : "Accuracy"}
             </th>
-            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`}>
+            <th className={`px-4 py-3 ${lang === "km" ? "font-khmer" : ""}`} scope="col">
               {lang === "km" ? "កាលបរិច្ឆេទ" : "Date"}
             </th>
-            <th className="px-4 py-3 text-right" />
+            <th className="px-4 py-3 text-right" scope="col">
+              <span className="sr-only">
+                {lang === "km" ? "សកម្មភាព" : "Actions"}
+              </span>
+            </th>
           </tr>
         </thead>
         <tbody className="divide-y divide-stone-100">

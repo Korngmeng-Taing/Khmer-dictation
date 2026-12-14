@@ -1,5 +1,4 @@
 import type {
-  CategoryItem,
   DashboardResponse,
   DictationSubmitResponse,
   ExerciseListResponse,
@@ -69,10 +68,6 @@ export const apiClient = {
     return requestJson<SessionInfo>(
       `/api/sessions/${encodeURIComponent(sessionId)}`
     );
-  },
-
-  getCategories(): Promise<CategoryItem[]> {
-    return requestJson<CategoryItem[]>("/api/categories");
   },
 
   getExercises(params: {

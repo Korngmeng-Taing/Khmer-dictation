@@ -8,7 +8,6 @@ interface AnswerInputProps {
   onChange: (next: string) => void;
   onSubmit: () => void;
   submitting: boolean;
-  disabled?: boolean;
   exerciseType?: ExerciseType;
   exerciseId?: string;
 }
@@ -18,7 +17,6 @@ export function AnswerInput({
   onChange,
   onSubmit,
   submitting,
-  disabled = false,
   exerciseType = "sentence",
   exerciseId,
 }: AnswerInputProps) {
@@ -36,7 +34,6 @@ export function AnswerInput({
     if (
       (e.ctrlKey || e.metaKey) &&
       e.key === "Enter" &&
-      !disabled &&
       !submitting
     ) {
       e.preventDefault();
@@ -46,10 +43,13 @@ export function AnswerInput({
 
   const handleHandwritingRecognized = (
     recognizedText: string,
-    mode: "replace" | "append"
+    mode: "replace" | "append",
+    joinMode: "auto" | "space" = "auto"
   ) => {
     if (mode === "append" && value.trim()) {
-      onChange(`${value}${recognizedText}`);
+      const separator =
+        joinMode === "space" && !/\s$/.test(value) ? " " : "";
+      onChange(`${value}${separator}${recognizedText}`);
     } else {
       onChange(recognizedText);
     }
@@ -113,7 +113,7 @@ export function AnswerInput({
         <HandwritingCanvas
           exerciseType={exerciseType}
           exerciseId={exerciseId}
-          disabled={disabled || submitting}
+          disabled={submitting}
           hasExistingAnswer={value.trim().length > 0}
           onRecognized={handleHandwritingRecognized}
         />
@@ -137,7 +137,7 @@ export function AnswerInput({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={disabled || submitting}
+          disabled={submitting}
           placeholder={
             lang === "km" ? "សរសេរនៅទីនេះ..." : "Type Khmer Unicode here..."
           }
@@ -153,7 +153,7 @@ export function AnswerInput({
 
       <button
         type="submit"
-        disabled={disabled || submitting}
+        disabled={submitting}
         className={`w-full rounded-2xl bg-teal-800 px-6 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-900 disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto ${
           lang === "km" ? "font-khmer" : ""
         }`}

@@ -252,27 +252,57 @@ def _expand_numbers_for_tts(text: str) -> str:
         return " ".join(KH_DIGIT_WORDS[d] for d in digits)
 
     def _int_to_words(raw: str) -> str:
-        digits = raw.replace(",", "")
-        if not digits:
+        # Only valid thousands grouping (1,000) is stripped; anything else
+        # (007, 3,14, 1,2,3) is spelled digit by digit instead of being
+        # collapsed into a wrong number.
+        if re.fullmatch(r"\d{1,3}(,\d{3})+", raw):
+            return _num_to_khmer_words(raw.replace(",", ""))
+        if not raw.isdigit():
+            if raw.replace(",", "") and all(c.isdigit() or c == "," for c in raw):
+                return _digits_to_words(raw.replace(",", ""))
             return raw
-        return _num_to_khmer_words(digits)
+        if len(raw) > 1 and raw.startswith("0"):
+            return _digits_to_words(raw)
+        return _num_to_khmer_words(raw)
 
     def repl(match: re.Match[str]) -> str:
         token = match.group(0)
-        if ":" in token:
-            left, right = token.split(":", 1)
-            return f"{_int_to_words(left)} ម៉ោង {_int_to_words(right)} នាទី"
-        if "/" in token:
-            parts = token.split("/")
-            if len(parts) == 3:
-                d, m, y = parts
-                return f"ថ្ងៃទី {_int_to_words(d)} ខែ {_int_to_words(m)} ឆ្នាំ {_int_to_words(y)}"
-            return " លើ ".join(_int_to_words(p) for p in parts)
-        if "." in token:
-            left, right = token.split(".", 1)
-            if left and right:
-                return f"{_int_to_words(left)} ចុច {_digits_to_words(right)}"
-        return _int_to_words(token)
+        try:
+            if ":" in token:
+                parts = token.split(":")
+                if all(p.isdigit() for p in parts):
+                    units = ["ម៉ោង", "នាទី", "វិនាទី"]
+                    words = [
+                        f"{_int_to_words(p)} {units[i] if i < len(units) else 'នាទី'}"
+                        for i, p in enumerate(parts)
+                    ]
+                    return " ".join(words)
+                return token
+            if "/" in token:
+                parts = token.split("/")
+                if not all(p.isdigit() for p in parts):
+                    return token
+                if len(parts) == 3:
+                    d, m, y = parts
+                    return f"ថ្ងៃទី {_int_to_words(d)} ខែ {_int_to_words(m)} ឆ្នាំ {_int_to_words(y)}"
+                if len(parts) == 2:
+                    return " លើ ".join(_int_to_words(p) for p in parts)
+                return token
+            if "." in token:
+                parts = token.split(".")
+                if len(parts) == 2 and all(parts):
+                    return f"{_int_to_words(parts[0])} ចុច {_digits_to_words(parts[1])}"
+                if (
+                    len(parts) == 3
+                    and all(p.isdigit() for p in parts)
+                    and len(parts[2]) == 4
+                ):
+                    d, m, y = parts
+                    return f"ថ្ងៃទី {_int_to_words(d)} ខែ {_int_to_words(m)} ឆ្នាំ {_int_to_words(y)}"
+                return token
+            return _int_to_words(token)
+        except (KeyError, ValueError):
+            return token
 
     # Match common numeric forms while avoiding Khmer combining marks.
     return re.sub(r"\d[\d,]*(?:(?:[:/\.])\d+)*", repl, text)
@@ -450,8 +480,26 @@ def load_manifest(manifest_path: Path) -> dict[str, dict[str, Any]]:
     if isinstance(data, list):
         return {item["exercise_id"]: item for item in data if "exercise_id" in item}
     if isinstance(data, dict) and "items" in data:
-        return {item["exercise_id"]: item for item in data["items"]}
+        return {
+            item["exercise_id"]: item
+            for item in data["items"]
+            if isinstance(item, dict) and "exercise_id" in item
+        }
+    logger.warning("Manifest %s has an unexpected shape; ignoring it.", manifest_path)
     return {}
+
+
+def _load_manifest_meta(manifest_path: Path) -> dict[str, Any]:
+    """Return manifest-level generation metadata (voice, params) if present."""
+    if not manifest_path.exists():
+        return {}
+    try:
+        data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k in ("voice_source", "generation_params") if k in data}
 
 
 def save_manifest(
@@ -486,6 +534,57 @@ def save_manifest(
     return manifest_path
 
 
+def _exercise_seed(base_seed: int, exercise_id: str) -> int:
+    """Derive a stable per-exercise seed from its id.
+
+    Keeps generated audio reproducible regardless of list order, ``--limit``
+    or which exercises are filtered in, unlike a position-based seed.
+    """
+    digest = hashlib.sha256(exercise_id.encode("utf-8")).hexdigest()
+    return (int(base_seed) + int(digest[:8], 16)) % (2**31 - 1)
+
+
+def _manifest_config_matches(
+    existing: dict[str, Any],
+    manifest_meta: dict[str, Any],
+    generation_params: dict[str, Any],
+    voice_source: str | None,
+) -> bool:
+    """Check that stored audio was generated with the current configuration.
+
+    Manifests written by the Colab notebook use different key names (per-item
+    ``voice_source``, ``steps`` instead of ``inference_timesteps``), so only
+    keys present in both are compared. A record without any stored
+    configuration is treated as a mismatch so it gets regenerated once.
+    """
+    stored = dict(
+        existing.get("generation_params")
+        or manifest_meta.get("generation_params")
+        or {}
+    )
+    for legacy in ("steps", "seed", "cfg_value"):
+        if legacy in stored:
+            continue
+        if legacy in existing:
+            stored[legacy] = existing[legacy]
+        elif legacy in manifest_meta:
+            stored[legacy] = manifest_meta[legacy]
+    if "steps" in stored and "inference_timesteps" not in stored:
+        stored["inference_timesteps"] = stored.pop("steps")
+    if not stored:
+        return False
+    stored_voice = existing.get("voice_source") or manifest_meta.get("voice_source")
+    if stored_voice not in (None, voice_source):
+        return False
+    compared = 0
+    for key, value in generation_params.items():
+        if key in stored:
+            compared += 1
+            if stored[key] != value:
+                return False
+    return compared > 0
+
+
 def generate_batch_audio(
     exercises: list[dict[str, Any]],
     backend: TTSBackend,
@@ -497,6 +596,7 @@ def generate_batch_audio(
     audio_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = audio_dir / "manifest.json"
     manifest = load_manifest(manifest_path)
+    manifest_meta = _load_manifest_meta(manifest_path)
     model_id = getattr(backend, "model_id", DEFAULT_MODEL_ID)
     lora_weights = getattr(backend, "lora_weights_path", None)
     voice_source = getattr(backend, "voice_source", None)
@@ -517,7 +617,7 @@ def generate_batch_audio(
 
     counts = {"generated": 0, "skipped_existing": 0, "failed": 0}
 
-    for idx, ex in enumerate(exercises):
+    for ex in exercises:
         ex_id = str(ex["exercise_id"])
         ref_text = str(ex["reference_text"])
         digest = text_sha256(ref_text)
@@ -528,8 +628,11 @@ def generate_batch_audio(
         if (
             not force
             and existing
-            and existing.get("generation_status") in ("generated", "skipped_existing")
+            and existing.get("generation_status") == "generated"
             and existing.get("text_sha256") == digest
+            and _manifest_config_matches(
+                existing, manifest_meta, generation_params, voice_source
+            )
             and wav_path.exists()
             and wav_path.stat().st_size > 44
         ):
@@ -540,7 +643,7 @@ def generate_batch_audio(
             audio_arr, sr = synthesize_text(
                 backend,
                 ref_text,
-                seed=seed + idx,
+                seed=_exercise_seed(seed, ex_id),
                 exercise_type=ex.get("exercise_type"),
             )
             if audio_arr.size == 0 or not np.isfinite(audio_arr).all():
@@ -587,14 +690,6 @@ def generate_batch_audio(
             generation_params=generation_params,
         )
 
-    save_manifest(
-        manifest_path,
-        manifest,
-        model_id=model_id,
-        lora_weights=lora_weights,
-        voice_source=voice_source,
-        generation_params=generation_params,
-    )
     return {
         "manifest_path": str(manifest_path),
         "counts": counts,

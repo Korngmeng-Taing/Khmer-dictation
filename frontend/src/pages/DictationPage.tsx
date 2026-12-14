@@ -51,7 +51,7 @@ function DictationPage() {
   }, [exerciseId]);
 
   const handleSubmit = async () => {
-    if (!exercise) return;
+    if (!exercise || submitting || !answer.trim()) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -61,7 +61,7 @@ function DictationPage() {
         exercise_id: exercise.id,
         submitted_answer: answer,
       });
-      navigate("/results", { state: { result, exercise } });
+      navigate("/results", { state: { result } });
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to submit your answer."

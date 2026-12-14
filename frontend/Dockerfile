@@ -8,7 +8,7 @@ RUN npm ci || npm install
 COPY index.html tsconfig.json vite.config.ts tailwind.config.js postcss.config.js ./
 COPY src ./src
 
-ARG VITE_API_BASE_URL=http://localhost:8000
+ARG VITE_API_BASE_URL=""
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 
 RUN npm run build

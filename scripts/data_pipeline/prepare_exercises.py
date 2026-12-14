@@ -195,11 +195,16 @@ def process_ddd_dataframe(
         seen_texts.add(normalized)
 
         sentence_id = row.get("sentence_id")
+        paragraph_id = row.get("paragraph_id")
         source_record_id = (
             str(sentence_id).strip()
             if sentence_id is not None and not pd.isna(sentence_id) and str(sentence_id).strip()
             else f"row_{idx}"
         )
+        # sentence_id is only unique within a paragraph, so key on both to
+        # avoid distinct sentences collapsing onto one exercise_id.
+        if paragraph_id is not None and not pd.isna(paragraph_id):
+            source_record_id = f"{int(paragraph_id)}:{source_record_id}"
         topic = row.get("topic")
         subtopic = row.get("subtopic")
         category = slugify_category(topic)
@@ -217,7 +222,7 @@ def process_ddd_dataframe(
                 "topic": "" if pd.isna(topic) else str(topic),
                 "subtopic": "" if pd.isna(subtopic) else str(subtopic),
                 "speaker_id": "" if pd.isna(row.get("speaker_id")) else str(row.get("speaker_id")),
-                "paragraph_id": None if pd.isna(row.get("paragraph_id")) else int(row.get("paragraph_id")),
+                "paragraph_id": None if pd.isna(paragraph_id) else int(paragraph_id),
                 "duration": None if pd.isna(row.get("duration")) else float(row.get("duration")),
                 "en_translate": "" if pd.isna(row.get("en_translate")) else str(row.get("en_translate")),
                 "visible_chars": metrics["visible_chars"],

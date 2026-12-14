@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -13,11 +14,7 @@ export const SESSION_STORAGE_KEY = "khmerdictation_session_id";
 
 interface SessionContextValue {
   session: SessionInfo | null;
-  sessionId: string | null;
-  loading: boolean;
-  error: string | null;
   ensureSession: () => Promise<SessionInfo>;
-  refreshSession: () => Promise<void>;
 }
 
 const SessionContext = createContext<SessionContextValue | undefined>(
@@ -26,13 +23,16 @@ const SessionContext = createContext<SessionContextValue | undefined>(
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<SessionInfo | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  // Shared in-flight promise so concurrent callers (e.g. React StrictMode
+  // double-invoked effects) create exactly one anonymous session.
+  const inFlightRef = useRef<Promise<SessionInfo> | null>(null);
 
-  const ensureSession = useCallback(async (): Promise<SessionInfo> => {
-    setLoading(true);
-    setError(null);
-    try {
+  const ensureSession = useCallback((): Promise<SessionInfo> => {
+    if (inFlightRef.current) {
+      return inFlightRef.current;
+    }
+
+    const run = (async (): Promise<SessionInfo> => {
       const storedId = localStorage.getItem(SESSION_STORAGE_KEY);
       if (storedId) {
         try {
@@ -52,48 +52,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       localStorage.setItem(SESSION_STORAGE_KEY, created.session_id);
       setSession(created);
       return created;
-    } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : "Unable to initialize anonymous learning session.";
-      setError(message);
-      throw err;
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    })();
 
-  const refreshSession = useCallback(async () => {
-    const storedId = localStorage.getItem(SESSION_STORAGE_KEY);
-    if (!storedId) return;
-    try {
-      await ensureSession();
-    } catch {
-      // handled in state
-    }
-  }, [ensureSession]);
+    inFlightRef.current = run;
+    run.finally(() => {
+      if (inFlightRef.current === run) {
+        inFlightRef.current = null;
+      }
+    }).catch(() => {
+      // Rejection is surfaced to the caller; avoid an unhandled rejection here.
+    });
+    return run;
+  }, []);
 
   useEffect(() => {
     const storedId = localStorage.getItem(SESSION_STORAGE_KEY);
     if (storedId && !session) {
       void ensureSession().catch(() => {
-        // surfaced via context error state
+        // surfaced via the caller's error handling
       });
     }
   }, [ensureSession, session]);
 
   return (
-    <SessionContext.Provider
-      value={{
-        session,
-        sessionId: session?.session_id ?? localStorage.getItem(SESSION_STORAGE_KEY),
-        loading,
-        error,
-        ensureSession,
-        refreshSession,
-      }}
-    >
+    <SessionContext.Provider value={{ session, ensureSession }}>
       {children}
     </SessionContext.Provider>
   );

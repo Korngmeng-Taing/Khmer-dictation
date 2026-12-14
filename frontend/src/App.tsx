@@ -12,12 +12,9 @@ function App() {
       <SessionProvider>
         <Routes>
           <Route path="/" element={<ExerciseSelectionPage />} />
-          <Route path="/practice" element={<ExerciseSelectionPage />} />
           <Route path="/practice/:exerciseId" element={<DictationPage />} />
           <Route path="/results" element={<ResultsPage />} />
           <Route path="/progress" element={<ProgressPage />} />
-          <Route path="/dashboard" element={<Navigate to="/progress" replace />} />
-          <Route path="/history" element={<Navigate to="/progress" replace />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </SessionProvider>

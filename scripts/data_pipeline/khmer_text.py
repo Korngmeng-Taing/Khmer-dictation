@@ -5,14 +5,10 @@ import unicodedata
 
 # Khmer Unicode block (U+1780..U+17FF) and Khmer Symbols (U+19E0..U+19FF)
 KHMER_CHAR_RE = re.compile(r"[\u1780-\u17FF\u19E0-\u19FF]")
-KHMER_CONSONANT_RE = re.compile(r"[\u1780-\u17A2]")
-KHMER_DEPENDENT_VOWEL_RE = re.compile(r"[\u17B6-\u17C5]")
 KHMER_SIGN_RE = re.compile(r"[\u17C6-\u17D3\u17DD]")
 KHMER_COENG = "\u17D2"
 KHMER_KHAN = "\u17D4"
 KHMER_BARIYOOSAN = "\u17D5"
-KHMER_CAMNUC_PII_KUUH = "\u17D6"
-KHMER_LEK_TOO = "\u17D7"
 
 # Non-printable control characters (excluding normal whitespace handled separately)
 CONTROL_CHAR_RE = re.compile(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]")

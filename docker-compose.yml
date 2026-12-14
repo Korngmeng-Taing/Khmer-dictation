@@ -39,7 +39,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       AUDIO_DIR: /app/audio/generated
-      OCR_WARMUP_ENABLED: ${OCR_WARMUP_ENABLED:-true}
+      OCR_WARMUP_ENABLED: ${OCR_WARMUP_ENABLED:-false}
     ports:
       - "${API_PORT:-8000}:8000"
     volumes:

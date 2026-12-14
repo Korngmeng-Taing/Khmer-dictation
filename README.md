@@ -31,7 +31,7 @@ FastAPI Backend (:8000) ──► Persistent Audio Dir (./audio/generated/*.wav)
 PostgreSQL 16 (:5432, persistent volume khmerdictation_pgdata)
 
 Offline Pipelines (scripts/):
-  • Data Prep: Khmer Lexicon (Pandas) ──► data/processed/exercises.json
+  • Data Prep: custom Khmer CSV (Pandas) ──► data/processed/exercises.json
   • TTS Audio: openbmb/VoxCPM2 (Colab / local) ──► audio/generated/{exercise_id}.wav + manifest.json
 ```
 
@@ -49,7 +49,7 @@ Offline Pipelines (scripts/):
 
 ## Dataset Sources & Attribution
 
-The project uses prepared/custom Khmer vocabulary and sentence datasets. Exercises are curated from local CSV templates in `data/curated/` and processed into `data/processed/exercises.json` via the data preparation pipeline. No external gated datasets are required; the offline TTS step downloads the public `openbmb/VoxCPM2` model and a curated reference voice from Hugging Face.
+The project uses prepared/custom Khmer vocabulary and sentence datasets. Exercises are curated from local CSV templates in `data/curated/` and processed into `data/processed/exercises.json` via the data preparation pipeline. No external gated datasets are required; the offline TTS step downloads the public `openbmb/VoxCPM2` model and a curated reference voice from Hugging Face. The optional raw-dataset downloader (`scripts/download_data.py`) can still fetch the DDD text metadata or the gated `khopilot/khmer-lexicon` if you configure `HF_TOKEN`.
 
 ---
 
@@ -64,7 +64,8 @@ Copy-Item .env.example .env
 Key variables:
 - `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_HOST`, `POSTGRES_PORT`, `DATABASE_URL`
 - `APP_NAME`, `APP_ENV`, `LOG_LEVEL`, `CORS_ORIGINS`, `AUDIO_DIR`
-- `FRONTEND_PORT`, `VITE_API_BASE_URL`
+- `FRONTEND_PORT`, `VITE_API_BASE_URL` (used by `npm run dev`; the Docker frontend is served same-origin through nginx)
+- `OCR_WARMUP_ENABLED` (warm up the handwriting OCR model at startup)
 
 ---
 
@@ -83,9 +84,11 @@ docker compose ps
 docker compose exec backend alembic upgrade head
 ```
 
-3. **Import curated exercises (and generated audio manifest if present)**:
+3. **Prepare exercises, then import them (and generated audio manifest if present)**:
 
 ```powershell
+# Custom CSV workflow (recommended) - writes data/processed/exercises.json
+.\.venv\Scripts\python.exe .\scripts\prepare_custom_csv.py
 .\.venv\Scripts\python.exe .\scripts\import_to_db.py --activate-all
 ```
 
@@ -129,7 +132,7 @@ Copy-Item .\data\curated\custom_exercises.template.csv .\data\curated\custom_exe
 python .\scripts\prepare_custom_csv.py
 ```
 
-**Option B — Hugging Face Datasets (Khmer Lexicon):**
+**Option B (optional) — Hugging Face Datasets:** the DDD text metadata is public; the Khmer Lexicon requires gated access and `HF_TOKEN`.
 
 ```powershell
 python .\scripts\download_data.py --allow-gated-skip

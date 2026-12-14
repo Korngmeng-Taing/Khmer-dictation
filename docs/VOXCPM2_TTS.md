@@ -38,7 +38,7 @@ model.tts_model._generate_with_prompt_cache(
 )
 ```
 
-- **Generation parameters** (kept in sync in `scripts/tts_pipeline/synthesizer.py` and `scripts/colab_generate_tts.ipynb`):
+- **Generation parameters** (documented for `scripts/tts_pipeline/synthesizer.py`; the Colab notebook is a lighter, independently maintained variant):
   - Text chunks capped at `110` characters (`MAX_PART_CHARS = 110`)
   - `0.18 s` pause between chunks, `0.35 s` silence padding at both edges
   - Vocabulary items are read **twice** with a `0.45 s` pause, at `cfg_value=2.2`

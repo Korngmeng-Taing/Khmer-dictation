@@ -111,10 +111,15 @@ def stream_exercise_audio(
 ) -> FileResponse:
     """Stream pre-generated WAV audio file for an active exercise."""
     exercise = get_active_exercise_or_404(db, exercise_id)
+    audio_file = exercise.audio_file
     audio_path = resolve_audio_path(
-        settings.resolved_audio_dir, exercise.id, exercise.audio_file
+        settings.resolved_audio_dir, exercise.id, audio_file
     )
-    if audio_path is None:
+    # Keep this consistent with `audio_available` in the exercise payload:
+    # a file on disk only counts when its record is marked generated.
+    if audio_path is None or (
+        audio_file is not None and audio_file.generation_status != "generated"
+    ):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audio file not available for this exercise.",

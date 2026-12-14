@@ -9,14 +9,6 @@ export interface SessionInfo {
   privacy_notice: string;
 }
 
-export interface CategoryItem {
-  id: number;
-  name: string;
-  display_name: string;
-  description: string | null;
-  exercise_count: number;
-}
-
 export interface ExercisePublic {
   id: string;
   exercise_type: ExerciseType;

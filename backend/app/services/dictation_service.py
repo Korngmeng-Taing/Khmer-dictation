@@ -56,7 +56,9 @@ def submit_dictation_attempt(
     db.commit()
     db.refresh(attempt)
 
-    meaning = None
+    # Surface the stored translation/definition when the exercise has one.
+    meta = exercise.source_metadata or {}
+    meaning = meta.get("en_translate") or meta.get("definition") or None
 
     return DictationSubmitResponse(
         attempt_id=attempt.id,
@@ -211,15 +213,18 @@ def get_session_dashboard(db: Session, session_id: str) -> DashboardResponse:
     )
     recent_attempts = [_to_history_item(a) for a in db.scalars(recent_stmt).all()]
 
+    # Take the 30 most recent attempts, then render them oldest-first so the
+    # progress chart shows the latest activity instead of freezing at #30.
     activity_stmt = (
         select(ExerciseAttempt)
         .options(
             joinedload(ExerciseAttempt.exercise).joinedload(Exercise.category)
         )
         .where(ExerciseAttempt.session_id == session.session_id)
-        .order_by(ExerciseAttempt.submitted_at.asc())
+        .order_by(desc(ExerciseAttempt.submitted_at))
         .limit(30)
     )
+    activity_attempts = list(reversed(db.scalars(activity_stmt).all()))
     activity_over_time = [
         ActivityPoint(
             attempt_id=a.id,
@@ -233,7 +238,7 @@ def get_session_dashboard(db: Session, session_id: str) -> DashboardResponse:
                 else "general"
             ),
         )
-        for a in db.scalars(activity_stmt).all()
+        for a in activity_attempts
     ]
 
     return DashboardResponse(

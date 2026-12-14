@@ -2,7 +2,9 @@
 
 ## 1. Datasets & Licensing
 
-### A. DDD Khmer Speech Dataset
+The default workflow uses a local curated CSV (`data/curated/custom_exercises.csv`) and needs **no external datasets or gated access**. The raw Hugging Face datasets below are optional and only used by `download_data.py` / `prepare_data.py`.
+
+### A. (optional) DDD Khmer Speech Dataset
 - **Source**: `KrorngAI/DDD-Cambodia-khmer-speech-dataset-parquet-000-159-en-translate`
 - **License**: `CC-BY-SA-4.0`
 - **Attribution**: Digital Divide Data Cambodia (DDD-Cambodia); English translations via TranslateKH (KHUN Kimang).
@@ -18,7 +20,7 @@
   - `en_translate` (`string`)
 - **Restriction**: Original DDD audio is never downloaded or used for TTS training or playback.
 
-### B. Khmer Lexicon Dataset
+### B. (optional, gated) Khmer Lexicon Dataset
 - **Source**: `khopilot/khmer-lexicon`
 - **License**: `CC-BY-4.0`
 - **Access Status**: **Gated** on Hugging Face.
@@ -37,7 +39,7 @@
 4. **Deduplication**: Exact canonical normalized-text deduplication while recording duplicate counts.
 5. **Difficulty Assignment**:
    - Sentences: `beginner` (`<= 50` visible chars and `<= 7` coengs), `intermediate` (`<= 95` visible chars and `<= 15` coengs), `advanced` (above those thresholds).
-   - Vocabulary: `beginner` (`<= 18` visible chars and `<= 3` coengs), `intermediate`, `advanced`.
+   - Vocabulary: `beginner` (no spaces, not starting with `ការ`, `<= 10` visible chars, `<= 2` coengs, 1–2 syllables), `intermediate` (`<= 22` visible chars and `<= 5` coengs), `advanced` (above those thresholds).
 6. **Review Status**: Every exported item starts with `review_status = "pending_review"` so educational suitability can be audited before activation.
 
 ---

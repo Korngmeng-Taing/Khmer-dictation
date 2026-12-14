@@ -13,5 +13,9 @@ pillow>=10.4.0
 safetensors>=0.4.5
 opencv-python-headless>=4.10.0
 huggingface-hub>=0.25.0
+# CPU PyTorch runtime for the handwriting OCR model. The Dockerfile installs
+# these first from the PyTorch CPU wheel index; locally pip resolves them.
+torch==2.6.0
+torchvision==0.21.0
 pytest==8.3.4
 httpx==0.28.1

@@ -43,9 +43,12 @@ and a `Retry-After: 60` header. Limits are defined in `backend/app/core/rate_lim
 - `GET /api/exercises?exercise_type=sentence&difficulty=beginner&category=greetings&page=1&page_size=12` — Paginated active exercises. **Never returns `reference_text`.**
 - `GET /api/exercises/random?exercise_type=...&difficulty=...&category=...` — One random active exercise matching filters. **Never returns `reference_text`.**
 - `GET /api/exercises/{exercise_id}` — Single active exercise metadata. **Never returns `reference_text`.**
-- `GET /api/audio/{exercise_id}` — Streams pre-generated `audio/wav` file from persistent `AUDIO_DIR`.
+- `GET /api/audio/{exercise_id}` — Streams pre-generated `.wav` audio from persistent `AUDIO_DIR` (`audio/wav`; 404 when no generated audio exists).
 
 ### Dictation Evaluation
 - `POST /api/dictation/submit`
   - Request JSON: `{ "session_id": "...", "exercise_id": "...", "submitted_answer": "..." }`
   - Evaluates against `reference_text` using Khmer-aware NFC normalization and Unicode code-point Levenshtein alignment (`CER = (S + D + I) / N * 100`, `Accuracy = max(0, 100 - CER)`), persists the attempt in `exercise_attempts`, and returns `reference_text`, `cer`, `accuracy`, `substitutions`, `deletions`, `insertions`, and detailed `error_details`.
+- `POST /api/dictation/recognize-handwriting`
+  - Request JSON: `{ "image_base64": "...", "line_images_base64": ["..."], "multi_line": false, "join_mode": "auto" }` (provide either `image_base64` or up to 12 `line_images_base64` items; each image is capped at 7M base64 chars / 5 MB decoded).
+  - Runs the CPU Khmer handwriting OCR model and returns `{ "text": "...", "line_count": 1, "lines": ["..."], "model_id": "mengheang/khmer-handwritten-ocr" }`. Returns `503` when the OCR model or its dependencies are unavailable on the server.

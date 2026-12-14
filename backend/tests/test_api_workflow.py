@@ -217,7 +217,7 @@ def test_dictation_submission_history_and_dashboard(api_env: TestClient) -> None
     assert r1["accuracy"] == 100.0
     assert r1["cer"] == 0.0
     assert r1["reference_text"] == "សួស្តីបងប្អូន។"
-    assert r1["meaning"] is None
+    assert r1["meaning"] == "Hello everyone."
 
     # Empty answer on ex_int_1
     sub2 = api_env.post(

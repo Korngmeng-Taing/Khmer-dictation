@@ -28,6 +28,13 @@ def _decode_canvas_image(image_base64: str) -> Image.Image:
     if "," in payload and payload.lower().startswith("data:image"):
         payload = payload.split(",", 1)[1]
 
+    # Reject oversized payloads before allocating the decoded bytes.
+    if len(payload) > 7_100_000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Image payload exceeds 5 MB limit.",
+        )
+
     try:
         raw = base64.b64decode(payload, validate=True)
     except (binascii.Error, ValueError) as exc:
@@ -150,14 +157,28 @@ def get_khmer_ocr() -> Any:
             ) from exc
 
         logger.info("Loading handwriting OCR model %s ...", HANDWRITING_MODEL_ID)
-        cache_folder = snapshot_download(repo_id=HANDWRITING_MODEL_ID)
+        try:
+            cache_folder = snapshot_download(repo_id=HANDWRITING_MODEL_ID)
+        except Exception as exc:
+            logger.warning("Could not download handwriting OCR model: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Handwriting OCR model is unavailable on the server.",
+            ) from exc
         if cache_folder not in sys.path:
             sys.path.insert(0, cache_folder)
 
-        from khmer_ocr import KhmerOCR  # type: ignore[import-not-found]
+        try:
+            from khmer_ocr import KhmerOCR  # type: ignore[import-not-found]
 
-        # use_lm=False keeps dictation evaluation honest without LM autocorrect
-        _OCR_INSTANCE = KhmerOCR(cache_folder, use_lm=False, device="cpu")
+            # use_lm=False keeps dictation evaluation honest without LM autocorrect
+            _OCR_INSTANCE = KhmerOCR(cache_folder, use_lm=False, device="cpu")
+        except Exception as exc:
+            logger.warning("Could not initialize handwriting OCR model: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Handwriting OCR dependencies are not installed on the server.",
+            ) from exc
         logger.info("Loaded KhmerOCR from %s", cache_folder)
         return _OCR_INSTANCE
 

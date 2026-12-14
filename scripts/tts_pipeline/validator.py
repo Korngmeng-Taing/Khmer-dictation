@@ -129,6 +129,7 @@ def validate_audio_file(
             rms_energy=0.0,
             peak_amplitude=0.0,
             issues=issues,
+            warnings=warnings,
         )
 
     if not np.isfinite(arr).all():

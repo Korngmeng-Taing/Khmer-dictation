@@ -5,11 +5,10 @@ import { DifficultyBadge } from "../components/DifficultySelector";
 import { Layout } from "../components/Layout";
 import { ResultPanel } from "../components/ResultPanel";
 import { useUiLang } from "../context/LanguageContext";
-import type { DictationSubmitResponse, ExercisePublic } from "../types/api";
+import type { DictationSubmitResponse } from "../types/api";
 
 interface ResultsLocationState {
   result?: DictationSubmitResponse;
-  exercise?: ExercisePublic;
 }
 
 function ResultsPage() {
@@ -69,10 +68,10 @@ function ResultsPage() {
       });
       navigate(`/practice/${encodeURIComponent(nextEx.id)}`);
     } catch (err) {
+      // Stay on the page so the error banner below is actually visible.
       setError(
         err instanceof Error ? err.message : "Could not load another exercise."
       );
-      navigate("/");
     } finally {
       setLoadingNext(false);
     }

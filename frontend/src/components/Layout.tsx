@@ -61,11 +61,12 @@ export function Layout({ children }: { children: ReactNode }) {
             <div
               className="flex items-center rounded-xl border border-stone-200 bg-white p-0.5 text-xs font-semibold shadow-sm"
               role="group"
-              aria-label="Interface language"
+              aria-label={lang === "km" ? "ភាសាប្រើប្រាស់" : "Interface language"}
             >
               <button
                 type="button"
                 onClick={() => setLang("en")}
+                aria-pressed={lang === "en"}
                 className={`rounded-lg px-2.5 py-1 transition ${
                   lang === "en"
                     ? "bg-teal-800 text-white"
@@ -77,6 +78,7 @@ export function Layout({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setLang("km")}
+                aria-pressed={lang === "km"}
                 className={`rounded-lg px-2.5 py-1 font-khmer transition ${
                   lang === "km"
                     ? "bg-teal-800 text-white"

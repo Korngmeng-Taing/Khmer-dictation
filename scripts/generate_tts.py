@@ -19,8 +19,6 @@ from tts_pipeline.synthesizer import (
     generate_batch_audio,
 )
 
-DEFAULT_LOG_PATH = DEFAULT_AUDIO_DIR / "generation.log"
-
 
 def configure_logging(log_file: Path) -> None:
     log_file.parent.mkdir(parents=True, exist_ok=True)

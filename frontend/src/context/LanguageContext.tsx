@@ -1,4 +1,10 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
 export type UiLang = "en" | "km";
 
@@ -32,6 +38,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
       // Ignore storage errors
     }
   };
+
+  // Keep the document language in sync so screen readers use the right voice.
+  useEffect(() => {
+    document.documentElement.lang = lang === "km" ? "km" : "en";
+  }, [lang]);
 
   return (
     <LanguageContext.Provider value={{ lang, setLang }}>

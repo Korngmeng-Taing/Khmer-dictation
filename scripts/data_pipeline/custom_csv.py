@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -117,8 +116,24 @@ def process_custom_dataframe(df: pd.DataFrame) -> tuple[list[dict[str, Any]], Cl
             continue
         seen.add(dedup_key)
 
-        raw_status = str(row.get("review_status") or "approved").strip().lower()
-        review_status = raw_status if raw_status in VALID_REVIEW_STATUSES else "approved"
+        raw_status_value = row.get("review_status")
+        raw_status = (
+            ""
+            if raw_status_value is None
+            or (isinstance(raw_status_value, float) and pd.isna(raw_status_value))
+            else str(raw_status_value).strip().lower()
+        )
+        if not raw_status:
+            # Missing review flag must never silently activate content.
+            review_status = "pending_review"
+        elif raw_status in VALID_REVIEW_STATUSES:
+            review_status = raw_status
+        else:
+            stats.length_or_format_filtered += 1
+            rejected_rows.append(
+                {"row": idx + 2, "reason": f"invalid_review_status:{raw_status}"}
+            )
+            continue
 
         raw_cat = row.get("category") if "category" in df.columns else None
         category = slugify_category(

@@ -12,11 +12,16 @@ htmlcov/
 frontend/node_modules/
 frontend/dist/
 frontend/.vite/
+*.tsbuildinfo
 *.local
+
+# Tooling artifacts
+.playwright-mcp/
 
 # Environment files
 .env
-.env.*.local
+.env.*
+!.env.example
 
 # Datasets & Generated Audio (keep directory placeholders)
 data/raw/*
@@ -24,7 +29,6 @@ data/raw/*
 data/processed/*
 !data/processed/.gitkeep
 audio/generated/*
-!audio/generated/.gitkeep
 
 # IDE & OS
 .vscode/

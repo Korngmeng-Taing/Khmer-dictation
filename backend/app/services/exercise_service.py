@@ -29,7 +29,10 @@ def resolve_audio_path(
             candidates.append(audio_dir.parent.parent / raw_path)
     candidates.append(audio_dir / f"{exercise_id}.wav")
 
-    base_resolved = audio_dir.resolve()
+    try:
+        base_resolved = audio_dir.resolve()
+    except OSError:
+        return None
     for candidate in candidates:
         try:
             resolved = candidate.resolve()

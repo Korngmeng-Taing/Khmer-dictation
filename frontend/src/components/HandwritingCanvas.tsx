@@ -29,7 +29,11 @@ interface HandwritingCanvasProps {
   exerciseId?: string;
   disabled?: boolean;
   hasExistingAnswer: boolean;
-  onRecognized: (text: string, mode: "replace" | "append") => void;
+  onRecognized: (
+    text: string,
+    mode: "replace" | "append",
+    joinMode: "auto" | "space"
+  ) => void;
 }
 
 interface RowImageEntry {
@@ -567,7 +571,7 @@ export function HandwritingCanvas({
           return;
         }
         setDetectedLines(orderedLines);
-        onRecognized(joinedText, mode);
+        onRecognized(joinedText, mode, joinMode);
         return;
       }
 
@@ -587,7 +591,7 @@ export function HandwritingCanvas({
       setDetectedLines(
         res.lines && res.lines.length > 0 ? res.lines : [res.text]
       );
-      onRecognized(res.text, mode);
+      onRecognized(res.text, mode, joinMode);
     } catch (err) {
       setOcrError(
         err instanceof Error
@@ -721,7 +725,11 @@ export function HandwritingCanvas({
           >
             <button
               type="button"
-              onClick={() => setMultiLine(false)}
+              onClick={() => {
+                setMultiLine(false);
+                setDetectedLines([]);
+                rowCacheRef.current.clear();
+              }}
               aria-pressed={!multiLine}
               className={`rounded-md px-2.5 py-0.5 transition ${
                 lang === "km" ? "font-khmer" : ""
@@ -735,7 +743,11 @@ export function HandwritingCanvas({
             </button>
             <button
               type="button"
-              onClick={() => setMultiLine(true)}
+              onClick={() => {
+                setMultiLine(true);
+                setDetectedLines([]);
+                rowCacheRef.current.clear();
+              }}
               aria-pressed={multiLine}
               className={`rounded-md px-2.5 py-0.5 transition ${
                 lang === "km" ? "font-khmer" : ""

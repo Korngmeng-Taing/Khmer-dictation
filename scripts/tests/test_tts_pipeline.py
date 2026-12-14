@@ -65,11 +65,30 @@ def test_prepare_tts_text_expands_numbers_dates_and_time() -> None:
     assert "ចុច" in out
 
 
+def test_prepare_tts_text_number_expansion_never_crashes() -> None:
+    """Multi-separator numerics are handled or left verbatim, never raised."""
+    for raw in ("14.12.2026", "1:2:3", "10:20:30", "1/2/3/4", "12.5.6.7"):
+        parts = prepare_tts_text(raw)
+        assert len(parts) == 1
+    dated = prepare_tts_text("14.12.2026")[0]
+    assert "ថ្ងៃទី" in dated and "ឆ្នាំ" in dated
+    clock = prepare_tts_text("10:20:30")[0]
+    assert "ម៉ោង" in clock and "នាទី" in clock and "វិនាទី" in clock
+
+
+def test_prepare_tts_text_does_not_merge_ambiguous_commas() -> None:
+    """Only real thousands grouping is collapsed; 007 and 3,14 stay digit words."""
+    assert "មួយពាន់" in prepare_tts_text("1,000")[0]
+    assert prepare_tts_text("007")[0] == "សូន្យសូន្យប្រាំពីរ"
+    assert prepare_tts_text("3,14")[0] == "បីមួយបួន"
+    assert "ដប់បួន" not in prepare_tts_text("3,14")[0]
+
+
 def test_synthesize_text_repeats_vocabulary_with_edge_padding() -> None:
     """Vocabulary items are read twice with a pause; clips get edge padding."""
     backend = FakeTTSBackend()
-    sentence, sr = synthesize_text(backend, "??????")
-    vocab, vocab_sr = synthesize_text(backend, "??????", exercise_type="vocabulary")
+    sentence, sr = synthesize_text(backend, "សួស្តី")
+    vocab, vocab_sr = synthesize_text(backend, "សួស្តី", exercise_type="vocabulary")
 
     assert sr == vocab_sr == 44100
     assert vocab.size > sentence.size
@@ -112,7 +131,7 @@ def test_generate_batch_audio_logs_failure_without_crashing(tmp_path: Path) -> N
     """Failures on one exercise are recorded in manifest while others succeed."""
     backend = FakeTTSBackend(fail_on={"FAIL"})
     exercises = [
-        {"exercise_id": "ex_ok", "reference_text": "??????"},
+        {"exercise_id": "ex_ok", "reference_text": "សួស្តី"},
         {"exercise_id": "ex_bad", "reference_text": "FAIL text"},
     ]
     res = generate_batch_audio(exercises, backend=backend, audio_dir=tmp_path)
@@ -142,7 +161,7 @@ def test_validate_audio_file_checks_valid_missing_empty_and_silent(tmp_path: Pat
     assert any("near_silent" in issue for issue in silent_res.issues)
 
     valid_wav = tmp_path / "valid.wav"
-    audio, sr = synthesize_text(FakeTTSBackend(), "??????")
+    audio, sr = synthesize_text(FakeTTSBackend(), "សួស្តី")
     sf.write(str(valid_wav), audio, sr, subtype="PCM_16")
     dir_report = validate_audio_directory(tmp_path)
     assert dir_report["total_files"] == 3  # empty.wav, silent.wav, valid.wav

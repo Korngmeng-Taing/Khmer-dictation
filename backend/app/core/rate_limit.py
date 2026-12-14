@@ -5,6 +5,8 @@ protection against floods on the CPU-heavy handwriting OCR endpoint and
 against rapid anonymous session creation.
 """
 
+import ipaddress
+
 from fastapi import Request
 from slowapi import Limiter
 
@@ -16,18 +18,35 @@ SUBMIT_LIMIT = "120/minute"
 SESSION_CREATE_LIMIT = "60/minute"
 
 
+def _is_trusted_proxy(host: str) -> bool:
+    """True when the direct peer is a loopback/private address.
+
+    Only nginx (inside the compose network) or a local operator can be the
+    peer in those cases, so their ``X-Forwarded-For`` header can be trusted.
+    A client reaching the published port directly has a public peer address
+    and can therefore not spoof its rate-limit bucket.
+    """
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return addr.is_loopback or addr.is_private
+
+
 def client_key(request: Request) -> str:
     """Identify the client for rate-limit bucketing.
 
-    Prefers the right-most ``X-Forwarded-For`` entry (the one appended by
-    our nginx reverse proxy) so per-client buckets survive the proxy hop.
-    Falls back to the direct peer address when the header is absent.
+    Uses the right-most ``X-Forwarded-For`` entry (the one appended by our
+    nginx reverse proxy) only when the direct peer is a trusted proxy.
+    Otherwise falls back to the peer address so a spoofed header cannot
+    bypass the limits.
     """
+    peer = request.client.host if request.client else ""
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and _is_trusted_proxy(peer):
         return forwarded.split(",")[-1].strip()
-    if request.client:
-        return request.client.host
+    if peer:
+        return peer
     return "unknown"
 
 

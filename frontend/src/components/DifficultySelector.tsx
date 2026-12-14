@@ -54,6 +54,7 @@ export function DifficultySelector({ value, onChange }: DifficultySelectorProps)
             key={opt.en}
             type="button"
             onClick={() => onChange(opt.value)}
+            aria-pressed={active}
             className={`rounded-lg px-3 py-1.5 text-xs font-medium transition sm:text-sm ${
               lang === "km" ? "font-khmer" : ""
             } ${
