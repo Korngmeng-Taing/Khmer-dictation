@@ -1,5 +1,6 @@
 """Unit tests for the VoxCPM2 TTS generation and validation pipeline."""
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -18,6 +19,11 @@ class FakeTTSBackend:
     """Deterministic sine-wave TTS backend for testing pipeline logic."""
 
     sample_rate = 44100
+    model_id = "openbmb/VoxCPM2"
+    lora_weights_path = None
+    voice_source = "woman-1"
+    cfg_value = 2.0
+    inference_timesteps = 12
 
     def __init__(self, fail_on: set[str] | None = None) -> None:
         self.calls: list[str] = []
@@ -46,11 +52,24 @@ def test_prepare_tts_text_chunks_long_khmer_sentences() -> None:
     assert all(len(p) <= 110 for p in parts)
 
 
+def test_prepare_tts_text_expands_numbers_dates_and_time() -> None:
+    """Common numeric forms are expanded to Khmer words for dictation clarity."""
+    text = "ម៉ោង7:30 ថ្ងៃ12/05/2026 មាន១,០០០ កីឡូ 3.14"
+    parts = prepare_tts_text(text)
+    assert len(parts) == 1
+    out = parts[0]
+    assert "7" not in out and "30" not in out
+    assert "ម៉ោង" in out and "នាទី" in out
+    assert "ថ្ងៃទី" in out and "ខែ" in out and "ឆ្នាំ" in out
+    assert "មួយពាន់" in out
+    assert "ចុច" in out
+
+
 def test_synthesize_text_repeats_vocabulary_with_edge_padding() -> None:
     """Vocabulary items are read twice with a pause; clips get edge padding."""
     backend = FakeTTSBackend()
-    sentence, sr = synthesize_text(backend, "សួស្តី។")
-    vocab, vocab_sr = synthesize_text(backend, "សួស្តី។", exercise_type="vocabulary")
+    sentence, sr = synthesize_text(backend, "??????")
+    vocab, vocab_sr = synthesize_text(backend, "??????", exercise_type="vocabulary")
 
     assert sr == vocab_sr == 44100
     assert vocab.size > sentence.size
@@ -79,6 +98,12 @@ def test_generate_batch_audio_writes_wav_and_skips_unchanged(tmp_path: Path) -> 
     assert manifest["ex_001"]["file_format"] == "wav"
     assert manifest["ex_001"]["generation_status"] == "generated"
 
+    manifest_payload = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest_payload["voice_source"] == "woman-1"
+    assert manifest_payload["model_id"] == "openbmb/VoxCPM2"
+    assert manifest_payload["generation_params"]["seed"] == 42
+    assert manifest_payload["generation_params"]["max_part_chars"] == 110
+
     second = generate_batch_audio(exercises, backend=backend, audio_dir=tmp_path)
     assert second["counts"] == {"generated": 0, "skipped_existing": 2, "failed": 0}
 
@@ -87,7 +112,7 @@ def test_generate_batch_audio_logs_failure_without_crashing(tmp_path: Path) -> N
     """Failures on one exercise are recorded in manifest while others succeed."""
     backend = FakeTTSBackend(fail_on={"FAIL"})
     exercises = [
-        {"exercise_id": "ex_ok", "reference_text": "សួស្តី។"},
+        {"exercise_id": "ex_ok", "reference_text": "??????"},
         {"exercise_id": "ex_bad", "reference_text": "FAIL text"},
     ]
     res = generate_batch_audio(exercises, backend=backend, audio_dir=tmp_path)
@@ -117,9 +142,11 @@ def test_validate_audio_file_checks_valid_missing_empty_and_silent(tmp_path: Pat
     assert any("near_silent" in issue for issue in silent_res.issues)
 
     valid_wav = tmp_path / "valid.wav"
-    audio, sr = synthesize_text(FakeTTSBackend(), "សួស្តី។")
+    audio, sr = synthesize_text(FakeTTSBackend(), "??????")
     sf.write(str(valid_wav), audio, sr, subtype="PCM_16")
     dir_report = validate_audio_directory(tmp_path)
     assert dir_report["total_files"] == 3  # empty.wav, silent.wav, valid.wav
     assert dir_report["valid_files"] == 1
     assert dir_report["invalid_files"] == 2
+    assert dir_report["warning_count"] >= 0
+    assert all("warnings" in r for r in dir_report["results"])

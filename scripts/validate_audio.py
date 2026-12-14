@@ -25,6 +25,7 @@ def main() -> int:
                 "total_files": report["total_files"],
                 "valid_files": report["valid_files"],
                 "invalid_files": report["invalid_files"],
+                "warning_count": report.get("warning_count", 0),
             },
             indent=2,
         )

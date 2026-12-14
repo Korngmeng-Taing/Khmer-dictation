@@ -23,6 +23,7 @@ class AudioValidationResult:
     rms_energy: float
     peak_amplitude: float
     issues: list[str]
+    warnings: list[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -34,7 +35,26 @@ class AudioValidationResult:
             "rms_energy": self.rms_energy,
             "peak_amplitude": self.peak_amplitude,
             "issues": self.issues,
+            "warnings": self.warnings or [],
         }
+
+
+def _leading_silence_s(arr: np.ndarray, sample_rate: int, threshold: float = 0.005) -> float:
+    if arr.size == 0 or sample_rate <= 0:
+        return 0.0
+    idx = np.where(np.abs(arr) > threshold)[0]
+    if idx.size == 0:
+        return float(arr.size / sample_rate)
+    return float(idx[0] / sample_rate)
+
+
+def _trailing_silence_s(arr: np.ndarray, sample_rate: int, threshold: float = 0.005) -> float:
+    if arr.size == 0 or sample_rate <= 0:
+        return 0.0
+    idx = np.where(np.abs(arr) > threshold)[0]
+    if idx.size == 0:
+        return float(arr.size / sample_rate)
+    return float((arr.size - 1 - idx[-1]) / sample_rate)
 
 
 def validate_audio_file(
@@ -45,10 +65,13 @@ def validate_audio_file(
     min_sample_rate: int = 16000,
     min_rms: float = 1e-4,
     min_peak: float = 0.005,
+    max_leading_silence_s: float = 2.0,
+    max_trailing_silence_s: float = 2.5,
 ) -> AudioValidationResult:
     """Validate existence, readability, duration, sample rate, and signal quality."""
     ex_id = exercise_id or wav_path.stem
     issues: list[str] = []
+    warnings: list[str] = []
 
     if not wav_path.exists():
         return AudioValidationResult(
@@ -60,6 +83,7 @@ def validate_audio_file(
             rms_energy=0.0,
             peak_amplitude=0.0,
             issues=["file_missing"],
+            warnings=warnings,
         )
 
     if wav_path.stat().st_size <= 44:
@@ -72,6 +96,7 @@ def validate_audio_file(
             rms_energy=0.0,
             peak_amplitude=0.0,
             issues=["file_empty_or_header_only"],
+            warnings=warnings,
         )
 
     try:
@@ -86,6 +111,7 @@ def validate_audio_file(
             rms_energy=0.0,
             peak_amplitude=0.0,
             issues=[f"unreadable_audio: {exc}"],
+            warnings=warnings,
         )
 
     arr = np.asarray(samples, dtype=np.float32)
@@ -123,6 +149,15 @@ def validate_audio_file(
     if peak < min_peak:
         issues.append(f"near_silent_peak:{peak:.6f}")
 
+    leading_silence = _leading_silence_s(arr, int(sample_rate))
+    trailing_silence = _trailing_silence_s(arr, int(sample_rate))
+    if leading_silence > max_leading_silence_s:
+        warnings.append(f"long_leading_silence:{leading_silence:.3f}s")
+    if trailing_silence > max_trailing_silence_s:
+        warnings.append(f"long_trailing_silence:{trailing_silence:.3f}s")
+    if peak > 0.99:
+        warnings.append(f"near_clipping_peak:{peak:.6f}")
+
     return AudioValidationResult(
         exercise_id=ex_id,
         file_path=str(wav_path),
@@ -132,6 +167,7 @@ def validate_audio_file(
         rms_energy=round(rms, 6),
         peak_amplitude=round(peak, 6),
         issues=issues,
+        warnings=warnings,
     )
 
 
@@ -141,12 +177,14 @@ def validate_audio_directory(audio_dir: Path) -> dict[str, Any]:
     results = [validate_audio_file(p) for p in wav_files]
     valid_count = sum(1 for r in results if r.is_valid)
     invalid_count = len(results) - valid_count
+    warning_count = sum(len(r.warnings or []) for r in results)
 
     report = {
         "audio_dir": str(audio_dir),
         "total_files": len(results),
         "valid_files": valid_count,
         "invalid_files": invalid_count,
+        "warning_count": warning_count,
         "results": [r.to_dict() for r in results],
     }
     report_path = audio_dir / "validation_report.json"

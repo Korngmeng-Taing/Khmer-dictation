@@ -35,6 +35,19 @@ PEAK_TARGET = 0.85
 
 KH_DIGITS = str.maketrans("០១២៣៤៥៦៧៨៩", "0123456789")
 KH_SYLLABLE_RE = re.compile(r"[ក-ឳ](?:្[ក-ឳ]|[ា-៑៓៝])*")
+KH_DIGIT_WORDS = {
+    "0": "សូន្យ",
+    "1": "មួយ",
+    "2": "ពីរ",
+    "3": "បី",
+    "4": "បួន",
+    "5": "ប្រាំ",
+    "6": "ប្រាំមួយ",
+    "7": "ប្រាំពីរ",
+    "8": "ប្រាំបី",
+    "9": "ប្រាំបួន",
+}
+KH_TENS = ["", "ដប់", "ម្ភៃ", "សាមសិប", "សែសិប", "ហាសិប", "ហុកសិប", "ចិតសិប", "ប៉ែតសិប", "កៅសិប"]
 
 
 class TTSBackend(Protocol):
@@ -130,6 +143,7 @@ class VoxCPM2Backend:
         self.model_id = model_id
         self.lora_weights_path = lora_weights_path
         self.voice_source = voice_source if ref_wav_path is None else "custom"
+        self.ref_wav_path = str(ref_wav_path) if ref_wav_path is not None else None
         self._torch = torch
         self._next_and_close = next_and_close
 
@@ -195,42 +209,87 @@ class VoxCPM2Backend:
         return arr
 
 
+def _num_to_khmer_words(num_str: str) -> str:
+    """Convert an integer digit string to Khmer words."""
+    n = int(num_str)
+    if n == 0:
+        return KH_DIGIT_WORDS["0"]
+
+    def _under_1000(value: int) -> str:
+        hundreds, rem = divmod(value, 100)
+        tens, ones = divmod(rem, 10)
+        out = ""
+        if hundreds:
+            out += KH_DIGIT_WORDS[str(hundreds)] + "រយ"
+        if tens:
+            out += KH_TENS[tens]
+        if ones:
+            out += KH_DIGIT_WORDS[str(ones)]
+        return out
+
+    if n >= 1_000_000:
+        millions, rem = divmod(n, 1_000_000)
+        return _num_to_khmer_words(str(millions)) + "លាន" + (_num_to_khmer_words(str(rem)) if rem else "")
+
+    sen, rem = divmod(n, 100_000)
+    mern, rem = divmod(rem, 10_000)
+    poan, rem = divmod(rem, 1000)
+    out = ""
+    for count, unit in ((sen, "សែន"), (mern, "ម៉ឺន"), (poan, "ពាន់")):
+        if count:
+            out += KH_DIGIT_WORDS[str(count)] + unit
+    return out + (_under_1000(rem) if rem else "")
+
+
+def _expand_numbers_for_tts(text: str) -> str:
+    """Expand Arabic/Khmer numerals for clearer Khmer dictation speech.
+
+    Handles grouped integers (1,000), decimals (3.14), simple time (7:30),
+    and slash dates (12/05/2026). Unknown formats fall back to digit words.
+    """
+
+    def _digits_to_words(digits: str) -> str:
+        return " ".join(KH_DIGIT_WORDS[d] for d in digits)
+
+    def _int_to_words(raw: str) -> str:
+        digits = raw.replace(",", "")
+        if not digits:
+            return raw
+        return _num_to_khmer_words(digits)
+
+    def repl(match: re.Match[str]) -> str:
+        token = match.group(0)
+        if ":" in token:
+            left, right = token.split(":", 1)
+            return f"{_int_to_words(left)} ម៉ោង {_int_to_words(right)} នាទី"
+        if "/" in token:
+            parts = token.split("/")
+            if len(parts) == 3:
+                d, m, y = parts
+                return f"ថ្ងៃទី {_int_to_words(d)} ខែ {_int_to_words(m)} ឆ្នាំ {_int_to_words(y)}"
+            return " លើ ".join(_int_to_words(p) for p in parts)
+        if "." in token:
+            left, right = token.split(".", 1)
+            if left and right:
+                return f"{_int_to_words(left)} ចុច {_digits_to_words(right)}"
+        return _int_to_words(token)
+
+    # Match common numeric forms while avoiding Khmer combining marks.
+    return re.sub(r"\d[\d,]*(?:(?:[:/\.])\d+)*", repl, text)
+
+
 def prepare_tts_text(reference_text: str) -> list[str]:
     """Prepare Khmer reference text for VoxCPM2 without mutating stored text.
 
     Applies NFC normalization, strips zero-width spaces, expands Khmer repetition
-    sign (ៗ) conservatively, and splits long sentences into <= MAX_PART_CHARS chunks.
+    sign (ៗ) conservatively, expands numbers, and splits long text into <= MAX_PART_CHARS chunks.
     """
     text = unicodedata.normalize("NFC", reference_text).replace("\u200B", "").strip()
     if not text:
         return []
 
-    # Expand Khmer and Arabic numerals to Khmer words before synthesis
-    text = text.translate(KH_DIGITS)
-    ones = ["សូន្យ", "មួយ", "ពីរ", "បី", "បួន", "ប្រាំ", "ប្រាំមួយ", "ប្រាំពីរ", "ប្រាំបី", "ប្រាំបួន"]
-    tens = ["", "ដប់", "ម្ភៃ", "សាមសិប", "សែសិប", "ហាសិប", "ហុកសិប", "ចិតសិប", "ប៉ែតសិប", "កៅសិប"]
-
-    def _under_1000(n: int) -> str:
-        h, r = divmod(n, 100)
-        t, o = divmod(r, 10)
-        return (ones[h] + "រយ" if h else "") + tens[t] + (ones[o] if o else "")
-
-    def _num_to_khmer(n: int) -> str:
-        if n == 0:
-            return ones[0]
-        if n >= 1_000_000:
-            q, r = divmod(n, 1_000_000)
-            return _num_to_khmer(q) + "លាន" + (_num_to_khmer(r) if r else "")
-        sen, r = divmod(n, 100_000)
-        mern, r = divmod(r, 10_000)
-        poan, r = divmod(r, 1000)
-        out = ""
-        for c, u in ((sen, "សែន"), (mern, "ម៉ឺន"), (poan, "ពាន់")):
-            if c:
-                out += ones[c] + u
-        return out + (_under_1000(r) if r else "")
-
-    text = re.sub(r"(?<!\d)\d+(?!\d)", lambda m: _num_to_khmer(int(m.group(0))), text)
+    # Expand Khmer and Arabic numerals to Khmer words before synthesis.
+    text = _expand_numbers_for_tts(text.translate(KH_DIGITS))
 
     # Expand repetition mark ៗ -> repeat previous syllable/word when present
     if "ៗ" in text:
@@ -257,7 +316,7 @@ def prepare_tts_text(reference_text: str) -> list[str]:
         except ImportError:
             text = re.sub(
                 r"(\S*?)\s*ៗ",
-                lambda m: m[1] + (KH_SYLLABLE_RE.findall(m[1]) or [""])[-1],
+                lambda m: m.group(1) + ((KH_SYLLABLE_RE.findall(m.group(1)) or [""])[-1]),
                 text,
             )
 
@@ -303,6 +362,12 @@ def synthesize_text(
     reference_text: str,
     seed: int = 42,
     exercise_type: str | None = None,
+    *,
+    repeat_vocab: bool = True,
+    pause_seconds: float = PAUSE_SECONDS,
+    vocab_repeat_pause_seconds: float = VOCAB_REPEAT_PAUSE_SECONDS,
+    edge_pad_seconds: float = EDGE_PAD_SECONDS,
+    vocab_cfg_value: float = VOCAB_CFG_VALUE,
 ) -> tuple[np.ndarray, int]:
     """Synthesize full exercise text by concatenating chunk waveforms.
 
@@ -315,7 +380,7 @@ def synthesize_text(
 
     is_vocab = exercise_type == "vocabulary"
     sr = backend.sample_rate
-    gap = np.zeros(int(PAUSE_SECONDS * sr), dtype=np.float32)
+    gap = np.zeros(int(pause_seconds * sr), dtype=np.float32)
     pieces: list[np.ndarray] = []
 
     for idx, part in enumerate(parts):
@@ -323,7 +388,7 @@ def synthesize_text(
         wav = backend.synthesize_chunk(
             chunk,
             seed=seed + idx,
-            cfg_value=VOCAB_CFG_VALUE if is_vocab else None,
+            cfg_value=vocab_cfg_value if is_vocab else None,
             retry_badcase=not is_vocab,
         )
         pieces.append(wav)
@@ -331,15 +396,15 @@ def synthesize_text(
             pieces.append(gap)
 
     core = np.concatenate(pieces) if len(pieces) > 1 else pieces[0]
-    if is_vocab:
-        repeat_gap = np.zeros(int(VOCAB_REPEAT_PAUSE_SECONDS * sr), dtype=np.float32)
+    if is_vocab and repeat_vocab:
+        repeat_gap = np.zeros(int(vocab_repeat_pause_seconds * sr), dtype=np.float32)
         core = np.concatenate([core, repeat_gap, core])
 
     peak = float(np.max(np.abs(core))) if core.size else 0.0
     if peak > 1e-4:
         core = np.clip(core * (PEAK_TARGET / peak), -1.0, 1.0)
 
-    edge_pad = np.zeros(int(EDGE_PAD_SECONDS * sr), dtype=np.float32)
+    edge_pad = np.zeros(int(edge_pad_seconds * sr), dtype=np.float32)
     combined = np.concatenate([edge_pad, core, edge_pad])
     return combined, sr
 
@@ -394,16 +459,26 @@ def save_manifest(
     records: dict[str, dict[str, Any]],
     model_id: str = DEFAULT_MODEL_ID,
     lora_weights: str | None = None,
+    voice_source: str | None = None,
+    generation_params: dict[str, Any] | None = None,
 ) -> Path:
     """Write audio generation manifest JSON safely."""
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
+    payload: dict[str, Any] = {
         "model_id": model_id,
         "lora_weights": lora_weights,
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-        "total_records": len(records),
-        "items": list(records.values()),
     }
+    if voice_source is not None:
+        payload["voice_source"] = voice_source
+    if generation_params:
+        payload["generation_params"] = generation_params
+    payload.update(
+        {
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "total_records": len(records),
+            "items": list(records.values()),
+        }
+    )
     manifest_path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -424,6 +499,21 @@ def generate_batch_audio(
     manifest = load_manifest(manifest_path)
     model_id = getattr(backend, "model_id", DEFAULT_MODEL_ID)
     lora_weights = getattr(backend, "lora_weights_path", None)
+    voice_source = getattr(backend, "voice_source", None)
+    generation_params = {
+        "seed": seed,
+        "cfg_value": getattr(backend, "cfg_value", DEFAULT_CFG_VALUE),
+        "inference_timesteps": getattr(backend, "inference_timesteps", DEFAULT_STEPS),
+        "max_part_chars": MAX_PART_CHARS,
+        "pause_seconds": PAUSE_SECONDS,
+        "vocab_repeat_pause_seconds": VOCAB_REPEAT_PAUSE_SECONDS,
+        "edge_pad_seconds": EDGE_PAD_SECONDS,
+        "vocab_cfg_value": VOCAB_CFG_VALUE,
+        "peak_target": PEAK_TARGET,
+    }
+    ref_wav_path = getattr(backend, "ref_wav_path", None)
+    if ref_wav_path:
+        generation_params["ref_wav_path"] = ref_wav_path
 
     counts = {"generated": 0, "skipped_existing": 0, "failed": 0}
 
@@ -488,9 +578,23 @@ def generate_batch_audio(
             manifest[ex_id] = record.to_dict()
             counts["failed"] += 1
 
-        save_manifest(manifest_path, manifest, model_id=model_id, lora_weights=lora_weights)
+        save_manifest(
+            manifest_path,
+            manifest,
+            model_id=model_id,
+            lora_weights=lora_weights,
+            voice_source=voice_source,
+            generation_params=generation_params,
+        )
 
-    save_manifest(manifest_path, manifest, model_id=model_id, lora_weights=lora_weights)
+    save_manifest(
+        manifest_path,
+        manifest,
+        model_id=model_id,
+        lora_weights=lora_weights,
+        voice_source=voice_source,
+        generation_params=generation_params,
+    )
     return {
         "manifest_path": str(manifest_path),
         "counts": counts,

@@ -48,7 +48,7 @@ def main() -> int:
         type=str,
         default=DEFAULT_VOICE_SOURCE,
         choices=["woman-1", "woman-2", "man-1"],
-        help="Curated Khmer voice to clone for the whole batch.",
+        help="Curated Khmer voice to clone for the whole batch (pick after auditioning).",
     )
     parser.add_argument(
         "--ref-wav",
@@ -66,10 +66,11 @@ def main() -> int:
         "--lora-weights",
         type=str,
         default=None,
-        help="Optional LoRA checkpoint from colab_finetune_voxcpm2_lora.ipynb.",
+        help="Optional LoRA checkpoint directory (if you fine-tuned a VoxCPM2 adapter).",
     )
     parser.add_argument("--cfg-value", type=float, default=DEFAULT_CFG_VALUE)
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
+    parser.add_argument("--seed", type=int, default=42, help="Base random seed for reproducible generation.")
     parser.add_argument("--limit", type=int, default=0, help="Max exercises (0 = all).")
     parser.add_argument(
         "--include-pending",
@@ -105,6 +106,7 @@ def main() -> int:
         backend=backend,
         audio_dir=args.audio_dir,
         force=args.force,
+        seed=args.seed,
     )
     print(json.dumps(summary, indent=2))
     return 0
