@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import desc, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models.category import Category
@@ -30,14 +31,39 @@ def submit_dictation_attempt(
     session_id: str,
     exercise_id: str,
     submitted_answer: str,
+    client_attempt_id: str | None = None,
 ) -> DictationSubmitResponse:
     """Validate session & exercise, evaluate Khmer answer, and persist attempt."""
     session = get_session_or_404(db, session_id, touch=False)
     exercise = get_active_exercise_or_404(db, exercise_id)
 
+    if client_attempt_id:
+        existing = db.scalar(
+            select(ExerciseAttempt)
+            .options(joinedload(ExerciseAttempt.exercise).joinedload(Exercise.category))
+            .where(
+                ExerciseAttempt.session_id == session.session_id,
+                ExerciseAttempt.client_attempt_id == client_attempt_id,
+            )
+        )
+        if existing is not None:
+            return _to_submit_response(existing)
+
     evaluation = evaluate_dictation(
         reference_text=exercise.reference_text,
         submitted_answer=submitted_answer,
+    )
+    stored_details = dict(evaluation["error_details"])
+    stored_details.update(
+        {
+            "reference_text": evaluation["reference_text"],
+            "normalized_reference": evaluation["normalized_reference"],
+            "normalized_answer": evaluation["normalized_answer"],
+            "reference_length": evaluation["reference_length"],
+            "substitutions": evaluation["substitutions"],
+            "deletions": evaluation["deletions"],
+            "insertions": evaluation["insertions"],
+        }
     )
 
     now = datetime.now(timezone.utc)
@@ -45,39 +71,67 @@ def submit_dictation_attempt(
         id=str(uuid.uuid4()),
         session_id=session.session_id,
         exercise_id=exercise.id,
+        client_attempt_id=client_attempt_id,
         submitted_answer=submitted_answer,
         cer=evaluation["cer"],
         accuracy=evaluation["accuracy"],
-        error_details=evaluation["error_details"],
+        error_details=stored_details,
         submitted_at=now,
     )
     session.last_active_at = now
     db.add(attempt)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if client_attempt_id:
+            existing = db.scalar(
+                select(ExerciseAttempt)
+                .options(joinedload(ExerciseAttempt.exercise).joinedload(Exercise.category))
+                .where(
+                    ExerciseAttempt.session_id == session.session_id,
+                    ExerciseAttempt.client_attempt_id == client_attempt_id,
+                )
+            )
+            if existing is not None:
+                return _to_submit_response(existing)
+        raise
     db.refresh(attempt)
 
-    # Surface the stored translation/definition when the exercise has one.
+    return _to_submit_response(attempt)
+
+
+def _to_submit_response(attempt: ExerciseAttempt) -> DictationSubmitResponse:
+    """Convert a persisted attempt into the public submission response."""
+    exercise = attempt.exercise
+    details = attempt.error_details or {}
+    # Surface the stored meaning/translation/definition when the exercise has one.
     meta = exercise.source_metadata or {}
-    meaning = meta.get("en_translate") or meta.get("definition") or None
+    meaning = (
+        meta.get("meaning_km")
+        or meta.get("en_translate")
+        or meta.get("definition")
+        or None
+    )
 
     return DictationSubmitResponse(
         attempt_id=attempt.id,
         session_id=attempt.session_id,
-        exercise_id=exercise.id,
+        exercise_id=attempt.exercise_id,
         exercise_type=exercise.exercise_type,
         difficulty=exercise.difficulty,
         category=exercise.category.name if exercise.category else "general",
-        reference_text=evaluation["reference_text"],
-        submitted_answer=evaluation["submitted_answer"],
-        normalized_reference=evaluation["normalized_reference"],
-        normalized_answer=evaluation["normalized_answer"],
-        reference_length=evaluation["reference_length"],
-        substitutions=evaluation["substitutions"],
-        deletions=evaluation["deletions"],
-        insertions=evaluation["insertions"],
-        cer=evaluation["cer"],
-        accuracy=evaluation["accuracy"],
-        error_details=evaluation["error_details"],
+        reference_text=details.get("reference_text", exercise.reference_text),
+        submitted_answer=attempt.submitted_answer,
+        normalized_reference=details.get("normalized_reference", exercise.reference_text),
+        normalized_answer=details.get("normalized_answer", attempt.submitted_answer),
+        reference_length=details.get("reference_length", len(exercise.reference_text)),
+        substitutions=details.get("substitutions", 0),
+        deletions=details.get("deletions", 0),
+        insertions=details.get("insertions", 0),
+        cer=attempt.cer,
+        accuracy=attempt.accuracy,
+        error_details=details,
         meaning=meaning,
         submitted_at=attempt.submitted_at,
     )

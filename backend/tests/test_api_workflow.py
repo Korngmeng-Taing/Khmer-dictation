@@ -24,7 +24,7 @@ def _write_test_wav(path: Path) -> None:
         wf.setnchannels(1)
         wf.setsampwidth(2)
         wf.setframerate(44100)
-        frames = b"".join(struct.pack("<h", 1000 if i % 2 == 0 else -1000) for i in range(4410))
+        frames = b"".join(struct.pack("<h", 1000 if i % 2 == 0 else -1000) for i in range(22050))
         wf.writeframes(frames)
 
 
@@ -118,7 +118,13 @@ def api_env(tmp_path: Path):
         assert preserve_stats["audio_upserted"] == 1
 
     app = create_app()
-    test_settings = Settings(_env_file=None, AUDIO_DIR=str(audio_dir))
+    app.state.testing_session_local = TestingSessionLocal
+    app.state.testing_audio_dir = audio_dir
+    test_settings = Settings(
+        _env_file=None,
+        AUDIO_DIR=str(audio_dir),
+        ADMIN_API_KEY="test-admin-key",
+    )
 
     def override_get_db():
         with TestingSessionLocal() as db:
@@ -419,3 +425,280 @@ def test_handwriting_recognition_endpoint_and_validation(
     prepped = _prepare_crop_for_ocr(thin_tall)
     # MinFilter(3) dilates 2px line (y=70..71) by 1px onto y=69
     assert prepped.getpixel((100, 69))[0] < 255
+
+ADMIN_HEADERS = {"Authorization": "Bearer test-admin-key"}
+
+
+def test_admin_audio_preview_requires_auth_and_serves_audio(api_env: TestClient) -> None:
+    assert api_env.get("/api/admin/exercises/ex_beg_1/audio").status_code == 401
+
+    audio = api_env.get("/api/admin/exercises/ex_beg_1/audio", headers=ADMIN_HEADERS)
+    assert audio.status_code == 200
+    assert audio.headers["content-type"].startswith("audio/wav")
+    assert audio.content[:4] == b"RIFF"
+    assert audio.headers["cache-control"] == "no-store"
+
+    diagnostics = api_env.get(
+        "/api/admin/exercises/ex_beg_1/audio/diagnostics", headers=ADMIN_HEADERS
+    )
+    assert diagnostics.status_code == 200
+    payload = diagnostics.json()
+    assert payload["storage_available"] is True
+    assert payload["validation_status"] == "valid"
+    assert payload["duration"] == pytest.approx(0.5, abs=0.01)
+    assert payload["sample_rate"] == 44100
+    assert payload["file_size"] > 44
+    assert payload["is_silent"] is False
+    assert payload["peak_amplitude"] > 0
+
+
+def test_admin_can_preview_unpublished_audio_but_public_cannot(api_env: TestClient) -> None:
+    from app.models.audio_file import AudioFile
+    from app.models.exercise import Exercise
+
+    audio_dir = api_env.app.state.testing_audio_dir
+    _write_test_wav(audio_dir / "ex_inactive.wav")
+    SessionLocal = api_env.app.state.testing_session_local
+    with SessionLocal() as db:
+        audio = AudioFile(
+            id="audio_ex_inactive",
+            exercise_id="ex_inactive",
+            file_path="audio/generated/ex_inactive.wav",
+            file_format="wav",
+            duration=0.5,
+            sample_rate=44100,
+            generation_status="generated",
+        )
+        db.add(audio)
+        db.flush()
+        exercise = db.get(Exercise, "ex_inactive")
+        exercise.audio_file_id = audio.id
+        db.commit()
+
+    # Public access remains restricted to active exercises.
+    assert api_env.get("/api/audio/ex_inactive").status_code == 404
+
+    preview = api_env.get(
+        "/api/admin/exercises/ex_inactive/audio", headers=ADMIN_HEADERS
+    )
+    assert preview.status_code == 200
+    assert preview.content[:4] == b"RIFF"
+
+    diagnostics = api_env.get(
+        "/api/admin/exercises/ex_inactive/audio/diagnostics", headers=ADMIN_HEADERS
+    )
+    assert diagnostics.json()["validation_status"] == "valid"
+
+
+def test_admin_audio_missing_is_reported_not_faked(api_env: TestClient) -> None:
+    response = api_env.get("/api/admin/exercises/ex_int_1/audio", headers=ADMIN_HEADERS)
+    assert response.status_code == 404
+
+    diagnostics = api_env.get(
+        "/api/admin/exercises/ex_int_1/audio/diagnostics", headers=ADMIN_HEADERS
+    )
+    payload = diagnostics.json()
+    assert payload["validation_status"] == "missing"
+    assert payload["duration"] is None
+    assert payload["file_size"] is None
+
+def _create_admin_exercise(client: TestClient, text: str) -> str:
+    response = client.post(
+        "/api/admin/exercises",
+        json={
+            "exercise_type": "vocabulary",
+            "reference_text": text,
+            "meaning": "test meaning",
+            "difficulty": "beginner",
+        },
+        headers=ADMIN_HEADERS,
+    )
+    assert response.status_code == 201
+    return response.json()["id"]
+
+
+def _attach_audio(client: TestClient, exercise_id: str, wav_name: str, status: str = "generated") -> None:
+    from app.models.audio_file import AudioFile
+    from app.models.exercise import Exercise
+
+    audio_dir = client.app.state.testing_audio_dir
+    _write_test_wav(audio_dir / wav_name)
+    SessionLocal = client.app.state.testing_session_local
+    with SessionLocal() as db:
+        audio = AudioFile(
+            id=f"audio_{exercise_id}",
+            exercise_id=exercise_id,
+            file_path=f"audio/generated/{wav_name}",
+            file_format="wav",
+            duration=0.5,
+            sample_rate=44100,
+            generation_status=status,
+        )
+        db.add(audio)
+        db.flush()
+        exercise = db.get(Exercise, exercise_id)
+        exercise.audio_file_id = audio.id
+        db.commit()
+
+
+def test_editing_text_invalidates_audio_and_blocks_approval(api_env: TestClient) -> None:
+    exercise_id = _create_admin_exercise(api_env, "???")
+    _attach_audio(api_env, exercise_id, f"{exercise_id}.wav")
+
+    patched = api_env.patch(
+        f"/api/admin/exercises/{exercise_id}",
+        json={
+            "exercise_type": "vocabulary",
+            "reference_text": "??",
+            "meaning": "test meaning",
+            "difficulty": "beginner",
+        },
+        headers=ADMIN_HEADERS,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["audio_status"] == "stale"
+    assert patched.json()["audio_url"] is None
+
+    approval = api_env.post(
+        f"/api/admin/exercises/{exercise_id}/approve", headers=ADMIN_HEADERS
+    )
+    assert approval.status_code == 409
+
+
+def test_approval_rejects_silent_audio(api_env: TestClient) -> None:
+    exercise_id = _create_admin_exercise(api_env, "???")
+    _attach_audio(api_env, exercise_id, f"{exercise_id}.wav")
+    audio_path = api_env.app.state.testing_audio_dir / f"{exercise_id}.wav"
+    with wave.open(str(audio_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
+        wf.writeframes(b"\x00\x00" * 22050)
+
+    approval = api_env.post(
+        f"/api/admin/exercises/{exercise_id}/approve", headers=ADMIN_HEADERS
+    )
+    assert approval.status_code == 409
+    assert "failed validation" in approval.json()["detail"]
+
+
+def test_approval_blocked_while_tts_job_is_active(api_env: TestClient) -> None:
+    from app.models.tts_job import TTSJob
+
+    exercise_id = _create_admin_exercise(api_env, "???")
+    _attach_audio(api_env, exercise_id, f"{exercise_id}.wav")
+    SessionLocal = api_env.app.state.testing_session_local
+    with SessionLocal() as db:
+        db.add(TTSJob(id="tts_active_test", exercise_id=exercise_id, status="queued"))
+        db.commit()
+
+    approval = api_env.post(
+        f"/api/admin/exercises/{exercise_id}/approve", headers=ADMIN_HEADERS
+    )
+    assert approval.status_code == 409
+    assert "generation job" in approval.json()["detail"]
+
+def test_audio_only_filter_requires_generated_status(api_env: TestClient) -> None:
+    from app.models.audio_file import AudioFile
+    from app.models.exercise import Exercise
+
+    SessionLocal = api_env.app.state.testing_session_local
+    with SessionLocal() as db:
+        audio = AudioFile(
+            id="audio_pending_ex_int_1",
+            exercise_id="ex_int_1",
+            file_path="audio/generated/ex_int_1.wav",
+            file_format="wav",
+            duration=0.5,
+            sample_rate=44100,
+            generation_status="pending",
+        )
+        db.add(audio)
+        db.flush()
+        exercise = db.get(Exercise, "ex_int_1")
+        exercise.audio_file_id = audio.id
+        db.commit()
+
+    listing = api_env.get("/api/exercises", params={"audio_only": "true"})
+    assert listing.status_code == 200
+    ids = [item["id"] for item in listing.json()["items"]]
+    assert ids == ["ex_beg_1"]
+
+
+def test_meaning_km_is_exposed_as_hint_and_result(api_env: TestClient) -> None:
+    from app.models.category import Category
+    from app.models.exercise import Exercise
+    from sqlalchemy import select
+
+    SessionLocal = api_env.app.state.testing_session_local
+    with SessionLocal() as db:
+        category = db.scalar(select(Category).where(Category.name == "greetings"))
+        db.add(
+            Exercise(
+                id="ex_meaning_km",
+                exercise_type="vocabulary",
+                reference_text="???",
+                difficulty="beginner",
+                category_id=category.id,
+                source_dataset="admin_web",
+                source_record_id="meaning-test",
+                source_metadata={"meaning_km": "water"},
+                review_status="approved",
+                is_active=True,
+            )
+        )
+        db.commit()
+
+    public = api_env.get("/api/exercises/ex_meaning_km")
+    assert public.status_code == 200
+    assert public.json()["definition"] == "water"
+
+    session_id = api_env.post("/api/sessions").json()["session_id"]
+    submitted = api_env.post(
+        "/api/dictation/submit",
+        json={
+            "session_id": session_id,
+            "exercise_id": "ex_meaning_km",
+            "submitted_answer": "???",
+        },
+    )
+    assert submitted.status_code == 201
+    assert submitted.json()["meaning"] == "water"
+
+
+def test_public_audio_availability_checks_object_storage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.models.audio_file import AudioFile
+    from app.models.category import Category
+    from app.models.exercise import Exercise
+    from app.services import exercise_service
+
+    exercise = Exercise(
+        id="ex_s3",
+        exercise_type="sentence",
+        reference_text="??????",
+        difficulty="beginner",
+        category_id=1,
+        source_dataset="test",
+        source_record_id="s3",
+        source_metadata={},
+        review_status="approved",
+        is_active=True,
+    )
+    exercise.category = Category(id=1, name="test", display_name="Test")
+    exercise.audio_file = AudioFile(
+        id="audio_s3",
+        exercise_id="ex_s3",
+        file_path="s3://khmer-audio/generated/ex_s3.wav",
+        file_format="wav",
+        duration=0.5,
+        sample_rate=48000,
+        generation_status="generated",
+    )
+
+    monkeypatch.setattr(exercise_service, "_object_audio_available", lambda _: False)
+    assert exercise_service.to_public_exercise(exercise, tmp_path).audio_available is False
+
+    monkeypatch.setattr(exercise_service, "_object_audio_available", lambda _: True)
+    assert exercise_service.to_public_exercise(exercise, tmp_path).audio_available is True

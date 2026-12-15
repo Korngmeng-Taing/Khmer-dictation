@@ -37,6 +37,7 @@ def submit_dictation(
         session_id=payload.session_id,
         exercise_id=payload.exercise_id,
         submitted_answer=payload.submitted_answer,
+        client_attempt_id=payload.client_attempt_id,
     )
 
 

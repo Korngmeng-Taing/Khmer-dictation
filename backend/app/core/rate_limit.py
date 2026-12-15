@@ -6,6 +6,7 @@ against rapid anonymous session creation.
 """
 
 import ipaddress
+import os
 
 from fastapi import Request
 from slowapi import Limiter
@@ -52,6 +53,8 @@ def client_key(request: Request) -> str:
 
 limiter = Limiter(
     key_func=client_key,
-    storage_uri="memory://",
+    # Compose uses Redis in deployment; memory storage remains the safe local
+    # default for tests and one-process development runs.
+    storage_uri=os.getenv("RATE_LIMIT_STORAGE_URI", "memory://"),
     headers_enabled=True,
 )

@@ -66,6 +66,9 @@ Key variables:
 - `APP_NAME`, `APP_ENV`, `LOG_LEVEL`, `CORS_ORIGINS`, `AUDIO_DIR`
 - `FRONTEND_PORT`, `VITE_API_BASE_URL` (used by `npm run dev`; the Docker frontend is served same-origin through nginx)
 - `OCR_WARMUP_ENABLED` (warm up the handwriting OCR model at startup)
+- `HOST_BIND_ADDRESS` (defaults to `127.0.0.1` for local-only database/API port publishing)
+- `SESSION_RETENTION_DAYS` (anonymous session cleanup retention, default `180`)
+- `RATE_LIMIT_STORAGE_URI` (use Redis in multi-process deployment; local default is `memory://`)
 
 ---
 
@@ -102,6 +105,34 @@ docker compose exec backend alembic upgrade head
 ```powershell
 docker compose down
 ```
+
+To remove expired anonymous sessions and their attempts, run periodically:
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\cleanup_sessions.py
+```
+
+### Admin exercise and TTS workflow
+
+Set `ADMIN_API_KEY`, `MINIO_ROOT_USER`, and `MINIO_ROOT_PASSWORD` in `.env`, then run migrations and start the stack:
+
+```powershell
+docker compose up -d --build --wait
+docker compose exec backend alembic upgrade head
+```
+
+Open `http://localhost:5173/admin`, enter the admin API key, and create a vocabulary or sentence exercise. The exercise starts as a draft. `Generate voice` queues a job in Redis; the `tts-worker` loads VoxCPM2 (and optional `TTS_LORA_WEIGHTS`), validates the WAV, and writes it to the private MinIO bucket. Approve the generated audio to publish the exercise to students.
+
+MinIO Console: `http://localhost:9001`. Keep MinIO private in production and replace the development credentials with restricted service accounts.
+
+The TTS worker is intentionally optional because VoxCPM2 is large and CPU generation is slow. Start it separately when the worker environment is ready:
+
+```powershell
+docker compose --profile tts up -d --build tts-worker
+docker compose logs -f tts-worker
+```
+
+The Colab fine-tuning notebook exports a LoRA adapter, not the full VoxCPM2 model. Extract `khmer_lora.zip` so that `models/khmer_lora/latest` exists. The worker detects that path automatically; otherwise it safely uses the base model. The base model remains cached in the Docker Hugging Face volume.
 
 ---
 

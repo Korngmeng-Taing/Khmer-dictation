@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import time
 from pathlib import Path
 
 from fastapi import HTTPException, status
@@ -13,6 +14,25 @@ from app.models.audio_file import AudioFile
 from app.models.category import Category
 from app.models.exercise import Exercise
 from app.schemas.exercise import CategoryResponse, ExercisePublicResponse
+from app.services.object_storage import stat_audio_object
+
+# Avoid one MinIO round-trip per exercise on every list request while still
+# noticing a deleted object within a short window.
+_STORAGE_CACHE: dict[str, tuple[float, bool]] = {}
+_STORAGE_CACHE_TTL_SECONDS = 30.0
+
+
+def _object_audio_available(file_path: str) -> bool:
+    now = time.monotonic()
+    cached = _STORAGE_CACHE.get(file_path)
+    if cached and now - cached[0] < _STORAGE_CACHE_TTL_SECONDS:
+        return cached[1]
+    try:
+        exists, _, _ = stat_audio_object(file_path)
+    except Exception:
+        exists = False
+    _STORAGE_CACHE[file_path] = (now, exists)
+    return exists
 
 
 def resolve_audio_path(
@@ -47,14 +67,20 @@ def to_public_exercise(exercise: Exercise, audio_dir: Path) -> ExercisePublicRes
     """Map Exercise ORM object to student-facing DTO without reference_text."""
     af = exercise.audio_file
     disk_path = resolve_audio_path(audio_dir, exercise.id, af)
-    audio_ok = disk_path is not None and (
+    object_audio = bool(
+        af
+        and af.file_path.startswith("s3://")
+        and _object_audio_available(af.file_path)
+    )
+    audio_ok = (disk_path is not None or object_audio) and (
         af is None or af.generation_status == "generated"
     )
     meta = exercise.source_metadata or {}
     definition = (
         meta.get("hint")
         or (
-            meta.get("definition")
+            meta.get("meaning_km")
+            or meta.get("definition")
             if exercise.exercise_type == "vocabulary"
             else None
         )
@@ -122,7 +148,9 @@ def _build_exercise_filters(
     if category:
         conditions.append(Category.name == category.lower())
     if audio_only:
-        conditions.append(Exercise.audio_file_id.is_not(None))
+        conditions.append(
+            Exercise.audio_file.has(AudioFile.generation_status == "generated")
+        )
     return conditions
 
 
@@ -185,7 +213,10 @@ def get_random_exercise(
         .options(joinedload(Exercise.category), joinedload(Exercise.audio_file))
     )
     exercise = db.scalar(
-        base_stmt.where(*conditions, Exercise.audio_file_id.is_not(None))
+        base_stmt.where(
+            *conditions,
+            Exercise.audio_file.has(AudioFile.generation_status == "generated"),
+        )
         .order_by(func.random())
         .limit(1)
     )

@@ -169,3 +169,26 @@ def test_validate_audio_file_checks_valid_missing_empty_and_silent(tmp_path: Pat
     assert dir_report["invalid_files"] == 2
     assert dir_report["warning_count"] >= 0
     assert all("warnings" in r for r in dir_report["results"])
+
+def test_generate_batch_audio_regenerates_invalid_existing_wav(tmp_path: Path) -> None:
+    """A manifest entry does not make a silent/corrupt WAV trustworthy."""
+    backend = FakeTTSBackend()
+    exercises = [{"exercise_id": "ex_001", "reference_text": "??????"}]
+    generate_batch_audio(exercises, backend=backend, audio_dir=tmp_path)
+
+    sf.write(str(tmp_path / "ex_001.wav"), np.zeros(44100, dtype=np.float32), 44100)
+    second = generate_batch_audio(exercises, backend=backend, audio_dir=tmp_path)
+    assert second["counts"] == {"generated": 1, "skipped_existing": 0, "failed": 0}
+    assert validate_audio_file(tmp_path / "ex_001.wav").is_valid
+
+
+def test_failed_forced_regeneration_removes_old_wav(tmp_path: Path) -> None:
+    """Failed forced regeneration must not leave stale audio behind."""
+    exercises = [{"exercise_id": "ex_001", "reference_text": "??????"}]
+    generate_batch_audio(exercises, backend=FakeTTSBackend(), audio_dir=tmp_path)
+    assert (tmp_path / "ex_001.wav").exists()
+
+    failing = FakeTTSBackend(fail_on={"??????"})
+    result = generate_batch_audio(exercises, backend=failing, audio_dir=tmp_path, force=True)
+    assert result["counts"]["failed"] == 1
+    assert not (tmp_path / "ex_001.wav").exists()

@@ -13,9 +13,11 @@ from app.api.dictation import router as dictation_router
 from app.api.exercises import router as exercises_router
 from app.api.health import router as health_router
 from app.api.sessions import router as sessions_router
+from app.api.admin import router as admin_router
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.core.rate_limit import limiter
+from app.core.request_id import get_or_create_request_id
 from app.services.handwriting_ocr_service import warmup_khmer_ocr
 
 logger = logging.getLogger(__name__)
@@ -73,10 +75,19 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @application.middleware("http")
+    async def request_id_middleware(request: Request, call_next):
+        request_id = get_or_create_request_id(request)
+        request.state.request_id = request_id
+        response = await call_next(request)
+        response.headers["X-Request-ID"] = request_id
+        return response
+
     application.include_router(health_router)
     application.include_router(sessions_router)
     application.include_router(exercises_router)
     application.include_router(dictation_router)
+    application.include_router(admin_router)
     return application
 
 

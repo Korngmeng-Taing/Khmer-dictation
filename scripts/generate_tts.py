@@ -64,7 +64,16 @@ def main() -> int:
         "--lora-weights",
         type=str,
         default=None,
-        help="Optional LoRA checkpoint directory (if you fine-tuned a VoxCPM2 adapter).",
+        help="Optional LoRA checkpoint file or directory; a neighboring lora_config.json is loaded automatically.",
+    )
+    parser.add_argument("--lora-r", type=int, default=64, help="LoRA rank (must match the adapter).")
+    parser.add_argument("--lora-alpha", type=int, default=128, help="LoRA alpha (must match the adapter).")
+    parser.add_argument("--lora-dropout", type=float, default=0.05)
+    parser.add_argument(
+        "--lora-targets",
+        type=str,
+        default="lm,dit",
+        help="Comma-separated LoRA targets: lm,dit,proj.",
     )
     parser.add_argument("--cfg-value", type=float, default=DEFAULT_CFG_VALUE)
     parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
@@ -98,6 +107,12 @@ def main() -> int:
         ref_wav_path=args.ref_wav,
         prompt_text=args.prompt_text,
         lora_weights_path=args.lora_weights,
+        lora_r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=args.lora_dropout,
+        lora_enable_lm="lm" in {t.strip() for t in args.lora_targets.split(",")},
+        lora_enable_dit="dit" in {t.strip() for t in args.lora_targets.split(",")},
+        lora_enable_proj="proj" in {t.strip() for t in args.lora_targets.split(",")},
     )
     summary = generate_batch_audio(
         exercises=exercises,

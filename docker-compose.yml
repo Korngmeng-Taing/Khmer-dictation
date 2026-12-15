@@ -1,4 +1,30 @@
 services:
+  minio:
+    # Docker Hub no longer publishes minio/minio; this pinned public mirror
+    # contains the MinIO-compatible server image used by this stack.
+    image: ghcr.io/netvark/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
+    container_name: khmerdictation-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - khmerdictation_minio_data:/data
+
+  redis:
+    image: redis:7-alpine
+    container_name: khmerdictation-redis
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   postgres:
     image: postgres:16-alpine
     container_name: khmerdictation-postgres
@@ -8,7 +34,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - khmerdictation_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -27,6 +53,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
     environment:
       APP_NAME: ${APP_NAME:-KhmerDictation}
       APP_ENV: ${APP_ENV:-development}
@@ -40,8 +70,16 @@ services:
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
       AUDIO_DIR: /app/audio/generated
       OCR_WARMUP_ENABLED: ${OCR_WARMUP_ENABLED:-false}
+      RATE_LIMIT_STORAGE_URI: ${RATE_LIMIT_STORAGE_URI:-redis://redis:6379/0}
+      REDIS_URL: redis://redis:6379/0
+      ADMIN_API_KEY: ${ADMIN_API_KEY:?Set ADMIN_API_KEY in .env}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_AUDIO_BUCKET: ${MINIO_AUDIO_BUCKET:-khmer-audio}
+      MINIO_SECURE: "false"
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "${HOST_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:
       - ./audio/generated:/app/audio/generated
       - ./data:/app/data
@@ -52,6 +90,38 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  tts-worker:
+    profiles: ["tts"]
+    build:
+      context: .
+      dockerfile: tts_worker/Dockerfile
+    container_name: khmerdictation-tts-worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      REDIS_URL: redis://redis:6379/0
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
+      MINIO_AUDIO_BUCKET: ${MINIO_AUDIO_BUCKET:-khmer-audio}
+      TTS_MODEL_ID: ${TTS_MODEL_ID:-openbmb/VoxCPM2}
+      TTS_DEVICE: ${TTS_DEVICE:-auto}
+      TTS_VOICE_SOURCE: ${TTS_VOICE_SOURCE:-woman-2}
+      TTS_INFERENCE_STEPS: ${TTS_INFERENCE_STEPS:-12}
+      TTS_REPEAT_VOCAB: ${TTS_REPEAT_VOCAB:-true}
+      TTS_CPU_THREADS: ${TTS_CPU_THREADS:-0}
+      TTS_LORA_WEIGHTS: ${TTS_LORA_WEIGHTS:-}
+    volumes:
+      - ./models:/app/models
+      - khmerdictation_hf_cache:/root/.cache/huggingface
 
   frontend:
     build:
@@ -76,3 +146,4 @@ services:
 volumes:
   khmerdictation_pgdata:
   khmerdictation_hf_cache:
+  khmerdictation_minio_data:

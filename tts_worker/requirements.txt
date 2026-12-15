@@ -1,0 +1,13 @@
+sqlalchemy==2.0.36
+psycopg[binary]==3.2.3
+pydantic==2.10.4
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+redis==5.2.1
+minio==7.2.15
+voxcpm==2.0.3
+khmer-nltk==1.6
+soundfile>=0.12.1
+numpy>=1.26.0
+huggingface_hub>=0.27.1
+safetensors>=0.4.5

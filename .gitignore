@@ -5,6 +5,7 @@ __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
+.pytest-tmp/
 .coverage
 htmlcov/
 
@@ -28,7 +29,11 @@ data/raw/*
 !data/raw/.gitkeep
 data/processed/*
 !data/processed/.gitkeep
+data/lora/
 audio/generated/*
+
+# Local model weights (large binary artifacts)
+models/*.safetensors
 
 # IDE & OS
 .vscode/

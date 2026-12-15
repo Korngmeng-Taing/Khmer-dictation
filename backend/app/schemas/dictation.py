@@ -12,6 +12,7 @@ class DictationSubmitRequest(BaseModel):
     session_id: str = Field(min_length=8, max_length=64)
     exercise_id: str = Field(min_length=2, max_length=64)
     submitted_answer: str = Field(max_length=2000)
+    client_attempt_id: str | None = Field(default=None, min_length=8, max_length=128)
 
 
 class DictationSubmitResponse(BaseModel):

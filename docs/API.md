@@ -14,7 +14,7 @@ The `session_id` is strictly an anonymous browser identifier for local-device co
 ## Rate Limits
 
 Because there is no authentication, per-client rate limits protect abuse-prone endpoints.
-Limits are keyed by the client IP (right-most `X-Forwarded-For` entry behind the nginx proxy) and stored in memory:
+Limits are keyed by the client IP (right-most `X-Forwarded-For` entry behind the nginx proxy). Docker Compose stores them in Redis; one-process local development defaults to memory:
 
 | Endpoint | Limit |
 |---|---|
@@ -47,8 +47,10 @@ and a `Retry-After: 60` header. Limits are defined in `backend/app/core/rate_lim
 
 ### Dictation Evaluation
 - `POST /api/dictation/submit`
-  - Request JSON: `{ "session_id": "...", "exercise_id": "...", "submitted_answer": "..." }`
+  - Request JSON: `{ "session_id": "...", "exercise_id": "...", "submitted_answer": "...", "client_attempt_id": "..." }`. `client_attempt_id` is optional but recommended; reuse it when retrying the same submission to prevent duplicate history records.
   - Evaluates against `reference_text` using Khmer-aware NFC normalization and Unicode code-point Levenshtein alignment (`CER = (S + D + I) / N * 100`, `Accuracy = max(0, 100 - CER)`), persists the attempt in `exercise_attempts`, and returns `reference_text`, `cer`, `accuracy`, `substitutions`, `deletions`, `insertions`, and detailed `error_details`.
 - `POST /api/dictation/recognize-handwriting`
   - Request JSON: `{ "image_base64": "...", "line_images_base64": ["..."], "multi_line": false, "join_mode": "auto" }` (provide either `image_base64` or up to 12 `line_images_base64` items; each image is capped at 7M base64 chars / 5 MB decoded).
   - Runs the CPU Khmer handwriting OCR model and returns `{ "text": "...", "line_count": 1, "lines": ["..."], "model_id": "mengheang/khmer-handwritten-ocr" }`. Returns `503` when the OCR model or its dependencies are unavailable on the server.
+
+All API responses include an `X-Request-ID` header. Clients may send a safe request ID for troubleshooting; otherwise the backend generates one.

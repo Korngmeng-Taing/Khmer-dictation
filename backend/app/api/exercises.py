@@ -1,6 +1,6 @@
 """Categories, exercises, and audio streaming endpoints."""
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 
@@ -120,6 +120,27 @@ def stream_exercise_audio(
     if audio_path is None or (
         audio_file is not None and audio_file.generation_status != "generated"
     ):
+        if (
+            audio_file
+            and audio_file.file_path.startswith("s3://")
+            and audio_file.generation_status == "generated"
+        ):
+            # Stream through the backend: a presigned MinIO URL points at the
+            # internal Docker hostname and cannot be reached by the browser.
+            from app.services.object_storage import get_audio_object_bytes
+
+            try:
+                payload = get_audio_object_bytes(audio_file.file_path)
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Audio storage is temporarily unavailable.",
+                ) from exc
+            return Response(
+                content=payload,
+                media_type="audio/wav",
+                headers={"Content-Disposition": f'inline; filename="{exercise.id}.wav"'},
+            )
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Audio file not available for this exercise.",
@@ -128,4 +149,5 @@ def stream_exercise_audio(
         path=audio_path,
         media_type="audio/wav",
         filename=f"{exercise.id}.wav",
+        content_disposition_type="inline",
     )

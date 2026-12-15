@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { apiClient } from "../api/client";
 import { AnswerInput } from "../components/AnswerInput";
@@ -22,6 +22,7 @@ function DictationPage() {
   const [submitting, setSubmitting] = useState(false);
   const [shuffling, setShuffling] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const attemptKeyRef = useRef<{ exerciseId: string; answer: string; id: string } | null>(null);
 
   useEffect(() => {
     if (!exerciseId) return;
@@ -56,10 +57,19 @@ function DictationPage() {
     setError(null);
     try {
       const session = await ensureSession();
+      const existingKey = attemptKeyRef.current;
+      const clientAttemptId =
+        existingKey?.exerciseId === exercise.id && existingKey.answer === answer
+          ? existingKey.id
+          : crypto.randomUUID
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      attemptKeyRef.current = { exerciseId: exercise.id, answer, id: clientAttemptId };
       const result = await apiClient.submitDictation({
         session_id: session.session_id,
         exercise_id: exercise.id,
         submitted_answer: answer,
+        client_attempt_id: clientAttemptId,
       });
       navigate("/results", { state: { result } });
     } catch (err) {

@@ -7,6 +7,8 @@ pydantic==2.10.4
 pydantic-settings==2.7.0
 python-dotenv==1.0.1
 slowapi==0.1.9
+redis==5.2.1
+minio==7.2.15
 regex>=2024.11.6
 numpy>=1.26.0
 pillow>=10.4.0

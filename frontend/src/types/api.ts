@@ -1,6 +1,53 @@
 export type Difficulty = "beginner" | "intermediate" | "advanced";
 export type ExerciseType = "vocabulary" | "sentence";
 
+export interface AdminExercise {
+  id: string;
+  exercise_type: ExerciseType;
+  reference_text: string;
+  difficulty: Difficulty;
+  category: string;
+  category_display_name: string;
+  meaning: string | null;
+  review_status: string;
+  is_active: boolean;
+  audio_status: string;
+  audio_url: string | null;
+  audio_duration: number | null;
+  audio_sample_rate: number | null;
+  audio_format: string | null;
+  model_name: string | null;
+  tts_job_id: string | null;
+  tts_job_status: string | null;
+  tts_started_at: string | null;
+  tts_completed_at: string | null;
+  tts_generation_seconds: number | null;
+  tts_error: string | null;
+}
+
+export interface AdminAudioDiagnostics {
+  exercise_id: string;
+  audio_status: string;
+  model_name: string | null;
+  generation_status: string | null;
+  generation_started_at: string | null;
+  generation_completed_at: string | null;
+  generation_seconds: number | null;
+  storage_location: string | null;
+  storage_available: boolean;
+  storage_error: string | null;
+  file_size: number | null;
+  duration: number | null;
+  sample_rate: number | null;
+  channels: number | null;
+  audio_format: string | null;
+  validation_status: string;
+  validation_issues: string[];
+  peak_amplitude: number | null;
+  rms_energy: number | null;
+  is_silent: boolean | null;
+}
+
 export interface SessionInfo {
   session_id: string;
   created_at: string;

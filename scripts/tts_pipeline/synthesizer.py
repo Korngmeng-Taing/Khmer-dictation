@@ -15,6 +15,8 @@ from typing import Any, Protocol
 import numpy as np
 import soundfile as sf
 
+from .validator import validate_audio_file
+
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -127,10 +129,39 @@ class VoxCPM2Backend:
         ref_wav_path: str | Path | None = None,
         prompt_text: str | None = None,
         lora_weights_path: str | None = None,
+        lora_r: int = 64,
+        lora_alpha: int = 128,
+        lora_dropout: float = 0.05,
+        lora_enable_lm: bool = True,
+        lora_enable_dit: bool = True,
+        lora_enable_proj: bool = False,
     ) -> None:
         import torch
         from voxcpm.core import VoxCPM
         from voxcpm.model.utils import next_and_close
+
+        # A fine-tuning export may contain its configuration next to the
+        # safetensors file. Prefer that metadata so the adapter is constructed
+        # with the same rank/targets used during training.
+        adapter_config = None
+        if lora_weights_path:
+            weights_path = Path(lora_weights_path)
+            config_path = (
+                weights_path / "lora_config.json"
+                if weights_path.is_dir()
+                else weights_path.with_name("lora_config.json")
+            )
+            if config_path.exists():
+                try:
+                    raw_config = json.loads(config_path.read_text(encoding="utf-8"))
+                    adapter_config = raw_config.get("lora_config", raw_config)
+                    if not isinstance(adapter_config, dict):
+                        raise ValueError("lora_config must be a JSON object")
+                    logger.info("Loading LoRA metadata from %s", config_path)
+                except (OSError, json.JSONDecodeError, ValueError) as exc:
+                    raise ValueError(f"Invalid LoRA config {config_path}: {exc}") from exc
+            else:
+                logger.info("No sidecar LoRA config found at %s; using CLI defaults", config_path)
 
         if device == "auto":
             resolved_device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -142,6 +173,30 @@ class VoxCPM2Backend:
         self.inference_timesteps = inference_timesteps
         self.model_id = model_id
         self.lora_weights_path = lora_weights_path
+        self.lora_config = None
+        if lora_weights_path:
+            self.lora_config = {
+                "r": lora_r,
+                "alpha": lora_alpha,
+                "dropout": lora_dropout,
+                "enable_lm": lora_enable_lm,
+                "enable_dit": lora_enable_dit,
+                "enable_proj": lora_enable_proj,
+            }
+            if adapter_config is not None:
+                for key in (
+                    "r",
+                    "alpha",
+                    "dropout",
+                    "enable_lm",
+                    "enable_dit",
+                    "enable_proj",
+                    "target_modules_lm",
+                    "target_modules_dit",
+                    "target_proj_modules",
+                ):
+                    if key in adapter_config:
+                        self.lora_config[key] = adapter_config[key]
         self.voice_source = voice_source if ref_wav_path is None else "custom"
         self.ref_wav_path = str(ref_wav_path) if ref_wav_path is not None else None
         self._torch = torch
@@ -158,11 +213,20 @@ class VoxCPM2Backend:
             model_id,
             resolved_device,
         )
+        lora_config = None
+        if self.lora_config is not None:
+            # The adapter's rank/alpha/targets must match how it was trained,
+            # otherwise loading silently has no effect.
+            from voxcpm.model.voxcpm import LoRAConfig
+
+            lora_config = LoRAConfig(**self.lora_config)
+            logger.info("LoRA adapter config: %s", self.lora_config)
         self._model = VoxCPM.from_pretrained(
             hf_model_id=model_id,
             load_denoiser=False,
             optimize=False,
             device=resolved_device,
+            lora_config=lora_config,
             lora_weights_path=lora_weights_path,
         )
         self.sample_rate = int(self._model.tts_model.sample_rate)
@@ -578,10 +642,15 @@ def _manifest_config_matches(
         return False
     compared = 0
     for key, value in generation_params.items():
-        if key in stored:
-            compared += 1
-            if stored[key] != value:
+        if key not in stored:
+            # A newly tracked setting (e.g. a LoRA adapter) means the stored
+            # audio cannot be proven current -> regenerate.
+            if key == "lora_weights":
                 return False
+            continue
+        compared += 1
+        if stored[key] != value:
+            return False
     return compared > 0
 
 
@@ -614,6 +683,11 @@ def generate_batch_audio(
     ref_wav_path = getattr(backend, "ref_wav_path", None)
     if ref_wav_path:
         generation_params["ref_wav_path"] = ref_wav_path
+    lora_config = getattr(backend, "lora_config", None)
+    if lora_weights:
+        generation_params["lora_weights"] = str(lora_weights)
+    if lora_config:
+        generation_params["lora_config"] = lora_config
 
     counts = {"generated": 0, "skipped_existing": 0, "failed": 0}
 
@@ -636,8 +710,17 @@ def generate_batch_audio(
             and wav_path.exists()
             and wav_path.stat().st_size > 44
         ):
-            counts["skipped_existing"] += 1
-            continue
+            # A manifest entry is not proof that the WAV is audible; revalidate
+            # before trusting an existing file.
+            existing_validation = validate_audio_file(wav_path, ex_id)
+            if existing_validation.is_valid:
+                counts["skipped_existing"] += 1
+                continue
+            logger.warning(
+                "Existing audio for %s failed validation (%s); regenerating.",
+                ex_id,
+                ", ".join(existing_validation.issues),
+            )
 
         try:
             audio_arr, sr = synthesize_text(
@@ -667,6 +750,11 @@ def generate_batch_audio(
             logger.info("Generated %s (%.2fs @ %d Hz)", rel_path, duration, sr)
         except Exception as exc:
             logger.exception("TTS generation failed for %s: %s", ex_id, exc)
+            # Never leave an old WAV behind: a later disk scan would mistake it
+            # for the failed regeneration's output.
+            if wav_path.exists():
+                wav_path.unlink()
+                logger.warning("Removed stale WAV for failed regeneration: %s", wav_path)
             record = AudioGenerationRecord(
                 exercise_id=ex_id,
                 file_path=rel_path,

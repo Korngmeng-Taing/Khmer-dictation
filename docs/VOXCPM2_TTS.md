@@ -46,7 +46,7 @@ model.tts_model._generate_with_prompt_cache(
   - Output peak-normalized to `0.85`, written as 16-bit PCM WAV
 - **Hardware Requirements**:
   - Inference fits on a free Colab T4 (~8 GB VRAM) and runs on CPU (slow) as fallback
-  - LoRA fine-tuning is optional and not used by default; no training is required for any workflow above. If you do fine-tune a VoxCPM2 adapter, pass its directory via `--lora-weights`.
+  - The Colab fine-tuning notebook exports a LoRA adapter only. Extract it to `models/khmer_lora/latest`; the Docker worker detects that path automatically. The complete base VoxCPM2 model is still required and is cached in the Docker Hugging Face volume.
 
 ---
 

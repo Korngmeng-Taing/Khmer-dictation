@@ -36,6 +36,19 @@ class Settings(BaseSettings):
     )
     audio_dir: str = Field(default="./audio/generated", alias="AUDIO_DIR")
     ocr_warmup_enabled: bool = Field(default=False, alias="OCR_WARMUP_ENABLED")
+    session_retention_days: int = Field(default=180, alias="SESSION_RETENTION_DAYS", ge=1)
+    admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
+    redis_url: str = Field(default="redis://localhost:6379/0", alias="REDIS_URL")
+    minio_endpoint: str = Field(default="", alias="MINIO_ENDPOINT")
+    minio_access_key: str = Field(default="", alias="MINIO_ACCESS_KEY")
+    minio_secret_key: str = Field(default="", alias="MINIO_SECRET_KEY")
+    minio_audio_bucket: str = Field(default="khmer-audio", alias="MINIO_AUDIO_BUCKET")
+    minio_secure: bool = Field(default=False, alias="MINIO_SECURE")
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def minio_enabled(self) -> bool:
+        return bool(self.minio_endpoint and self.minio_access_key and self.minio_secret_key)
 
     @computed_field  # type: ignore[prop-decorator]
     @property

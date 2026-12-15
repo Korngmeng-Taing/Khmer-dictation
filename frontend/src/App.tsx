@@ -5,6 +5,7 @@ import DictationPage from "./pages/DictationPage";
 import ExerciseSelectionPage from "./pages/ExerciseSelectionPage";
 import ProgressPage from "./pages/ProgressPage";
 import ResultsPage from "./pages/ResultsPage";
+import AdminPage from "./pages/AdminPage";
 
 function App() {
   return (
@@ -15,6 +16,7 @@ function App() {
           <Route path="/practice/:exerciseId" element={<DictationPage />} />
           <Route path="/results" element={<ResultsPage />} />
           <Route path="/progress" element={<ProgressPage />} />
+          <Route path="/admin" element={<AdminPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </SessionProvider>
