@@ -2,10 +2,10 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.core.admin_auth import require_admin
 from app.core.config import Settings, get_settings
@@ -21,7 +21,7 @@ from app.schemas.admin import (
     TTSJobResponse,
 )
 from app.services.audio_validation import analyze_wav_bytes
-from app.services.exercise_service import resolve_audio_path
+from app.services.exercise_service import resolve_audio_path, select_exercise_audio_file
 from app.services.object_storage import get_audio_object_bytes, stat_audio_object
 
 router = APIRouter(prefix="/api/admin", tags=["admin"], dependencies=[Depends(require_admin)])
@@ -45,8 +45,13 @@ def _generation_seconds(job: TTSJob | None) -> float | None:
 
 
 def _latest_job(exercise: Exercise) -> TTSJob | None:
-    jobs = getattr(exercise, "tts_jobs", [])
-    return jobs[-1] if jobs else None
+    jobs = list(getattr(exercise, "tts_jobs", []) or [])
+    if not jobs:
+        return None
+    for job in reversed(jobs):
+        if job.status == "generating":
+            return job
+    return jobs[-1]
 
 
 def _invalidate_audio(exercise: Exercise) -> str | None:
@@ -64,10 +69,14 @@ def _invalidate_audio(exercise: Exercise) -> str | None:
 
 
 def _read_stored_audio(
-    exercise: Exercise, audio, settings: Settings
+    exercise: Exercise, audio, settings: Settings, *, allow_fallback_name: bool = True
 ) -> tuple[bytes | None, bool, int | None, str | None]:
     """Return (payload, storage_available, size, error) for one audio record."""
-    local_path = resolve_audio_path(settings.resolved_audio_dir, exercise.id, audio)
+    local_path = (
+        None
+        if not allow_fallback_name and audio.file_path.startswith("s3://")
+        else resolve_audio_path(settings.resolved_audio_dir, exercise.id, audio)
+    )
     if local_path is not None:
         try:
             payload = local_path.read_bytes()
@@ -88,11 +97,41 @@ def _read_stored_audio(
     return None, False, None, "unsupported_storage_path"
 
 
+def _available_models(exercise: Exercise) -> list[str]:
+    models: list[str] = []
+    seen: set[str] = set()
+    candidates = list(getattr(exercise, "audio_files", []) or [])
+    if exercise.audio_file is not None and all(
+        item.id != exercise.audio_file.id for item in candidates
+    ):
+        candidates.insert(0, exercise.audio_file)
+    for af in candidates:
+        if af.generation_status != "generated":
+            continue
+        model_id = af.model_version or "openbmb/VoxCPM2"
+        if model_id not in seen:
+            seen.add(model_id)
+            models.append(model_id)
+    return models
+
+
+def _latest_job_for_model(exercise: Exercise, model: str | None) -> TTSJob | None:
+    jobs = list(getattr(exercise, "tts_jobs", []) or [])
+    if not jobs:
+        return None
+    if not model:
+        return jobs[-1]
+    for job in reversed(jobs):
+        mv = job.model_version or ""
+        if mv == model or mv.startswith(f"{model} "):
+            return job
+    return None
+
+
 def _response(exercise: Exercise) -> AdminExerciseResponse:
     meta = exercise.source_metadata or {}
     audio = exercise.audio_file
-    jobs = getattr(exercise, "tts_jobs", [])
-    job = jobs[-1] if jobs else None
+    job = _latest_job(exercise)
     return AdminExerciseResponse(
         id=exercise.id,
         exercise_type=exercise.exercise_type,
@@ -115,12 +154,19 @@ def _response(exercise: Exercise) -> AdminExerciseResponse:
         tts_completed_at=job.completed_at if job else None,
         tts_generation_seconds=_generation_seconds(job),
         tts_error=job.error_message if job and job.status == "failed" else None,
+        available_models=_available_models(exercise),
     )
 
 
 def _load(db: Session, exercise_id: str) -> Exercise:
     exercise = db.scalar(
-        select(Exercise).options(joinedload(Exercise.category), joinedload(Exercise.audio_file)).where(Exercise.id == exercise_id)
+        select(Exercise)
+        .options(
+            joinedload(Exercise.category),
+            joinedload(Exercise.audio_file),
+            selectinload(Exercise.audio_files),
+        )
+        .where(Exercise.id == exercise_id)
     )
     if not exercise:
         raise HTTPException(status_code=404, detail="Exercise not found.")
@@ -130,7 +176,13 @@ def _load(db: Session, exercise_id: str) -> Exercise:
 @router.get("/exercises", response_model=list[AdminExerciseResponse])
 def list_admin_exercises(db: Session = Depends(get_db)):
     rows = db.scalars(
-        select(Exercise).options(joinedload(Exercise.category), joinedload(Exercise.audio_file)).order_by(Exercise.created_at.desc())
+        select(Exercise)
+        .options(
+            joinedload(Exercise.category),
+            joinedload(Exercise.audio_file),
+            selectinload(Exercise.audio_files),
+        )
+        .order_by(Exercise.created_at.desc())
     ).all()
     return [_response(item) for item in rows]
 
@@ -144,6 +196,7 @@ def get_admin_exercise(exercise_id: str, db: Session = Depends(get_db)):
 @router.get("/exercises/{exercise_id}/audio")
 def get_admin_exercise_audio(
     exercise_id: str,
+    model: str | None = Query(default=None, min_length=1, max_length=200),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
@@ -154,11 +207,20 @@ def get_admin_exercise_audio(
     inside the Docker network, not from the browser.
     """
     exercise = _load(db, exercise_id)
-    audio = exercise.audio_file
+    audio = select_exercise_audio_file(exercise, model)
     if not audio or audio.generation_status != "generated":
-        raise HTTPException(status_code=404, detail="Generated audio not available for this exercise.")
+        detail = (
+            f"Generated audio not available for model '{model}'."
+            if model
+            else "Generated audio not available for this exercise."
+        )
+        raise HTTPException(status_code=404, detail=detail)
 
-    local_path = resolve_audio_path(settings.resolved_audio_dir, exercise.id, audio)
+    local_path = (
+        None
+        if model and audio.file_path.startswith("s3://")
+        else resolve_audio_path(settings.resolved_audio_dir, exercise.id, audio)
+    )
     if local_path is not None:
         return FileResponse(
             path=local_path,
@@ -196,19 +258,19 @@ def get_admin_exercise_audio(
 @router.get("/exercises/{exercise_id}/audio/diagnostics", response_model=AudioDiagnosticsResponse)
 def get_admin_audio_diagnostics(
     exercise_id: str,
+    model: str | None = Query(default=None, min_length=1, max_length=200),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
     """Measure the stored WAV instead of trusting the `generated` status alone."""
     exercise = _load(db, exercise_id)
-    audio = exercise.audio_file
-    jobs = getattr(exercise, "tts_jobs", [])
-    job = jobs[-1] if jobs else None
+    audio = select_exercise_audio_file(exercise, model)
+    job = _latest_job_for_model(exercise, model)
 
     diagnostics = AudioDiagnosticsResponse(
         exercise_id=exercise.id,
         audio_status=audio.generation_status if audio else "not_generated",
-        model_name=job.model_version if job else None,
+        model_name=(job.model_version if job else (audio.model_version if audio else model)),
         generation_status=job.status if job else None,
         generation_started_at=job.started_at if job else None,
         generation_completed_at=job.completed_at if job else None,
@@ -223,7 +285,7 @@ def get_admin_audio_diagnostics(
     diagnostics.audio_format = audio.file_format
 
     payload, storage_available, file_size, storage_error = _read_stored_audio(
-        exercise, audio, settings
+        exercise, audio, settings, allow_fallback_name=not bool(model)
     )
     diagnostics.storage_available = storage_available
     diagnostics.file_size = file_size
@@ -310,19 +372,48 @@ def archive_admin_exercise(exercise_id: str, db: Session = Depends(get_db)):
 
 
 @router.post("/exercises/{exercise_id}/generate-audio", response_model=TTSJobResponse, status_code=202)
-def generate_audio(exercise_id: str, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)):
+def generate_audio(
+    exercise_id: str,
+    model: str | None = Query(default=None, min_length=1, max_length=200),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
     exercise = _load(db, exercise_id)
     if exercise.review_status == "archived":
         raise HTTPException(status_code=409, detail="Archived exercises cannot generate audio.")
-    previous_audio_status = _invalidate_audio(exercise)
+    requested_model = (model or "").strip() or None
+    effective_model = requested_model or settings.default_tts_model
+    for existing_job in reversed(getattr(exercise, "tts_jobs", []) or []):
+        if existing_job.status not in {"queued", "generating"}:
+            continue
+        mv = existing_job.model_version or ""
+        if (
+            mv == effective_model
+            or mv.startswith(f"{effective_model} ")
+            or (requested_model is None and mv == "pending")
+        ):
+            return TTSJobResponse.model_validate(existing_job, from_attributes=True)
+
+    is_secondary = bool(
+        requested_model
+        and exercise.audio_file is not None
+        and exercise.audio_file.model_version != requested_model
+    )
+    target_audio = select_exercise_audio_file(exercise, requested_model)
+    previous_audio_status: str | None = None
+    if target_audio is not None:
+        previous_audio_status = target_audio.generation_status
+        if previous_audio_status != "stale":
+            target_audio.generation_status = "stale"
     job = TTSJob(
         id=f"tts_{uuid.uuid4().hex[:16]}",
         exercise_id=exercise.id,
         status="queued",
         voice_id="pending",
-        model_version="pending",
+        model_version=requested_model or "pending",
     )
-    exercise.review_status = "pending_audio"
+    if not is_secondary:
+        exercise.review_status = "pending_audio"
     db.add(job)
     db.commit()
     try:
@@ -331,8 +422,8 @@ def generate_audio(exercise_id: str, db: Session = Depends(get_db), settings: Se
     except Exception as exc:
         job.status = "failed"
         job.error_message = f"Unable to queue TTS job: {exc}"
-        if exercise.audio_file and previous_audio_status:
-            exercise.audio_file.generation_status = previous_audio_status
+        if target_audio is not None and previous_audio_status:
+            target_audio.generation_status = previous_audio_status
         db.commit()
         raise HTTPException(status_code=503, detail="TTS worker queue is unavailable.") from exc
     return TTSJobResponse.model_validate(job, from_attributes=True)

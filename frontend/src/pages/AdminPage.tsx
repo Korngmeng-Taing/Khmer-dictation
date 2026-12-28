@@ -1,14 +1,25 @@
 import { FormEvent, useEffect, useState } from "react";
 import { apiClient } from "../api/client";
 import { AdminAudioPlayer } from "../components/AdminAudioPlayer";
-import type { AdminExercise } from "../types/api";
+import type { AdminExercise, TTSModelOption } from "../types/api";
 
 const TOKEN_KEY = "khmerdictation_admin_token";
+const FALLBACK_MODELS: TTSModelOption[] = [
+  {
+    id: "openbmb/VoxCPM2",
+    label: "VoxCPM2 (Default)",
+    backend: "voxcpm2",
+    is_default: true,
+  },
+];
 
 function AdminPage() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? "");
   const [draftToken, setDraftToken] = useState(token);
   const [items, setItems] = useState<AdminExercise[]>([]);
+  const [ttsModels, setTtsModels] = useState<TTSModelOption[]>(FALLBACK_MODELS);
+  const [defaultModel, setDefaultModel] = useState<string>(FALLBACK_MODELS[0].id);
+  const [rowModels, setRowModels] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -18,6 +29,36 @@ function AdminPage() {
     meaning: "",
     difficulty: "beginner",
   });
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const models = await apiClient.getTtsModels();
+        if (!cancelled && models.length > 0) {
+          setTtsModels(models);
+          const preferred = models.find((m) => m.is_default) ?? models[0];
+          setDefaultModel(preferred.id);
+        }
+      } catch {
+        // Keep fallback model option if endpoint is unavailable
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const getModelLabel = (modelId: string) =>
+    ttsModels.find((m) => m.id === modelId)?.label ?? modelId;
+
+  const getRowModel = (exerciseId: string) =>
+    rowModels[exerciseId] ?? defaultModel;
+
+  const handleGlobalModelChange = (modelId: string) => {
+    setDefaultModel(modelId);
+    setRowModels({});
+  };
 
   const load = async (activeToken = token) => {
     if (!activeToken) return;
@@ -104,29 +145,153 @@ function AdminPage() {
       </section>
 
       <section className="overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm">
-        <div className="border-b border-stone-100 p-6"><h2 className="text-xl font-semibold">Exercises</h2></div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-6">
+          <h2 className="text-xl font-semibold">Exercises</h2>
+          <label className="flex items-center gap-2 text-sm text-stone-600">
+            <span className="font-medium">Voice model:</span>
+            <select
+              aria-label="Default voice model"
+              value={defaultModel}
+              onChange={(e) => handleGlobalModelChange(e.target.value)}
+              className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-sm font-medium text-stone-800"
+            >
+              {ttsModels.map((model) => (
+                <option key={model.id} value={model.id}>
+                  {model.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
         <div className="divide-y divide-stone-100">
-          {items.map((item) => (
-            <div key={item.id} className="space-y-4 p-5">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-                <div><div className="font-khmer text-lg">{item.reference_text}</div><div className="mt-1 text-sm text-stone-500">{item.meaning && `${item.meaning} · `}{item.difficulty} · {item.review_status} · audio: {item.audio_status}</div></div>
-                <div className="text-sm text-stone-500">TTS: {item.tts_job_status ?? "not queued"}{item.tts_error && <span className="ml-2 text-rose-700">({item.tts_error})</span>}</div>
-                <div className="flex flex-wrap gap-2">
-                  <button type="button" onClick={() => { setEditingId(item.id); setForm({ exercise_type: item.exercise_type, reference_text: item.reference_text, meaning: item.meaning ?? "", difficulty: item.difficulty }); window.scrollTo({ top: 0, behavior: "smooth" }); }} className="rounded-lg border border-stone-300 px-3 py-2 text-sm">Edit</button>
-                  <button type="button" onClick={() => void action(() => apiClient.adminGenerateAudio(token, item.id), "TTS job queued.")} className="rounded-lg bg-amber-100 px-3 py-2 text-sm text-amber-900">Generate voice</button>
-                  <button type="button" disabled={item.audio_status !== "generated"} onClick={() => void action(() => apiClient.adminApproveExercise(token, item.id), "Exercise published.")} className="rounded-lg bg-teal-100 px-3 py-2 text-sm text-teal-900 disabled:opacity-40">Approve</button>
-                  <button type="button" onClick={() => void action(() => apiClient.adminRejectExercise(token, item.id), "Exercise rejected.")} className="rounded-lg bg-rose-100 px-3 py-2 text-sm text-rose-900">Reject</button>
-                  <button type="button" onClick={() => void action(() => apiClient.adminArchiveExercise(token, item.id), "Exercise archived.")} className="rounded-lg border border-stone-300 px-3 py-2 text-sm">Archive</button>
+          {items.map((item) => {
+            const selectedModel = getRowModel(item.id);
+            const selectedModelLabel = getModelLabel(selectedModel);
+            const generatedModels = item.available_models ?? [];
+            return (
+              <div key={item.id} className="space-y-4 p-5">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <div className="font-khmer text-lg">{item.reference_text}</div>
+                    <div className="mt-1 text-sm text-stone-500">
+                      {item.meaning && `${item.meaning} · `}
+                      {item.difficulty} · {item.review_status} · audio: {item.audio_status}
+                    </div>
+                    {generatedModels.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {generatedModels.map((modelId) => (
+                          <span
+                            key={modelId}
+                            className="rounded-full bg-teal-50 px-2.5 py-0.5 text-xs font-medium text-teal-800"
+                          >
+                            {getModelLabel(modelId)}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                  <div className="text-sm text-stone-500">
+                    TTS: {item.tts_job_status ?? "not queued"}
+                    {item.model_name && <span className="ml-1 text-stone-400">({item.model_name})</span>}
+                    {item.tts_error && <span className="ml-2 text-rose-700">({item.tts_error})</span>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingId(item.id);
+                        setForm({
+                          exercise_type: item.exercise_type,
+                          reference_text: item.reference_text,
+                          meaning: item.meaning ?? "",
+                          difficulty: item.difficulty,
+                        });
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                      className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    >
+                      Edit
+                    </button>
+                    <select
+                      aria-label={`Voice model for ${item.id}`}
+                      value={selectedModel}
+                      onChange={(e) =>
+                        setRowModels((prev) => ({ ...prev, [item.id]: e.target.value }))
+                      }
+                      className="rounded-lg border border-stone-300 bg-white px-2.5 py-2 text-sm text-stone-800"
+                    >
+                      {ttsModels.map((model) => {
+                        const isGenerated = generatedModels.includes(model.id);
+                        return (
+                          <option key={model.id} value={model.id}>
+                            {isGenerated ? `✓ ${model.label}` : model.label}
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void action(
+                          () => apiClient.adminGenerateAudio(token, item.id, selectedModel),
+                          `TTS job queued for ${selectedModelLabel}.`
+                        )
+                      }
+                      className="rounded-lg bg-amber-100 px-3 py-2 text-sm font-medium text-amber-900"
+                    >
+                      Generate voice
+                    </button>
+                    <button
+                      type="button"
+                      disabled={item.audio_status !== "generated"}
+                      onClick={() =>
+                        void action(
+                          () => apiClient.adminApproveExercise(token, item.id),
+                          "Exercise published."
+                        )
+                      }
+                      className="rounded-lg bg-teal-100 px-3 py-2 text-sm text-teal-900 disabled:opacity-40"
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void action(
+                          () => apiClient.adminRejectExercise(token, item.id),
+                          "Exercise rejected."
+                        )
+                      }
+                      className="rounded-lg bg-rose-100 px-3 py-2 text-sm text-rose-900"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void action(
+                          () => apiClient.adminArchiveExercise(token, item.id),
+                          "Exercise archived."
+                        )
+                      }
+                      className="rounded-lg border border-stone-300 px-3 py-2 text-sm"
+                    >
+                      Archive
+                    </button>
+                  </div>
                 </div>
+                <AdminAudioPlayer
+                  exerciseId={item.id}
+                  token={token}
+                  audioStatus={item.audio_status}
+                  selectedModel={selectedModel}
+                  selectedModelLabel={selectedModelLabel}
+                  availableModels={generatedModels}
+                  onRegenerated={() => void load()}
+                />
               </div>
-              <AdminAudioPlayer
-                exerciseId={item.id}
-                token={token}
-                audioStatus={item.audio_status}
-                onRegenerated={() => void load()}
-              />
-            </div>
-          ))}
+            );
+          })}
           {items.length === 0 && <p className="p-6 text-sm text-stone-500">No exercises yet.</p>}
         </div>
       </section>

@@ -1,9 +1,11 @@
-"""Redis-driven VoxCPM2 worker that stores audio directly in MinIO."""
+"""Redis-driven multi-model TTS worker (VoxCPM2 + local MMS VITS) storing audio in MinIO."""
 
 from __future__ import annotations
 
+import json
 import logging
 import os
+import re
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,7 +20,7 @@ from app.db.session import SessionLocal
 from app.models.audio_file import AudioFile
 from app.models.exercise import Exercise
 from app.models.tts_job import TTSJob
-from scripts.tts_pipeline.synthesizer import VoxCPM2Backend, synthesize_text
+from scripts.tts_pipeline.synthesizer import MmsVitsBackend, VoxCPM2Backend, synthesize_text
 from scripts.tts_pipeline.validator import validate_audio_file
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -46,6 +48,64 @@ def resolve_lora_weights() -> str | None:
 
     logger.info("No LoRA adapter found; using the base VoxCPM2 model")
     return None
+
+
+def _safe_model_slug(model_id: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9._-]+", "_", model_id).strip("_") or "default"
+
+
+def _is_mms_model_dir(path: Path) -> bool:
+    config_file = path / "config.json"
+    if not path.is_dir() or not config_file.is_file():
+        return False
+    try:
+        data = json.loads(config_file.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    archs = data.get("architectures") or []
+    return data.get("model_type") == "vits" or "VitsModel" in archs
+
+
+class BackendManager:
+    """Lazily load and cache TTS backends keyed by requested model_id."""
+
+    def __init__(self) -> None:
+        self.default_model_id = os.getenv("TTS_MODEL_ID", "openbmb/VoxCPM2").strip() or "openbmb/VoxCPM2"
+        self.models_dir = Path(os.getenv("MODELS_DIR", "/app/models"))
+        self._cache: dict[str, VoxCPM2Backend | MmsVitsBackend] = {}
+
+    def get(self, requested_model: str | None) -> VoxCPM2Backend | MmsVitsBackend:
+        model_id = (requested_model or "").strip()
+        if not model_id or model_id == "pending":
+            model_id = self.default_model_id
+
+        if model_id in self._cache:
+            return self._cache[model_id]
+
+        mms_dir = self.models_dir / model_id
+        if _is_mms_model_dir(mms_dir):
+            # Local fine-tuned MMS folders carry their own tuned config.json values.
+            backend: VoxCPM2Backend | MmsVitsBackend = MmsVitsBackend(
+                model_id=model_id,
+                model_path=mms_dir,
+                device=os.getenv("TTS_DEVICE", "auto"),
+            )
+            self._cache[model_id] = backend
+            return backend
+
+        if model_id == self.default_model_id or model_id.startswith("openbmb/VoxCPM2"):
+            lora_weights = resolve_lora_weights()
+            backend = VoxCPM2Backend(
+                model_id=self.default_model_id,
+                device=os.getenv("TTS_DEVICE", "auto"),
+                voice_source=os.getenv("TTS_VOICE_SOURCE", "woman-2"),
+                inference_timesteps=int(os.getenv("TTS_INFERENCE_STEPS", "12")),
+                lora_weights_path=lora_weights,
+            )
+            self._cache[model_id] = backend
+            return backend
+
+        raise ValueError(f"Unknown or missing TTS model: {model_id}")
 
 
 def minio_client() -> Minio:
@@ -84,7 +144,7 @@ def mark_job_failed(job_id: str, message: str) -> None:
         logger.exception("Could not mark TTS job %s as failed", job_id)
 
 
-def process_job(job_id: str, backend: VoxCPM2Backend) -> None:
+def process_job(job_id: str, backends: BackendManager) -> None:
     settings_bucket = os.getenv("MINIO_AUDIO_BUCKET", "khmer-audio")
     client = minio_client()
     if not client.bucket_exists(settings_bucket):
@@ -106,15 +166,19 @@ def process_job(job_id: str, backend: VoxCPM2Backend) -> None:
             return
         job.status = "generating"
         job.started_at = datetime.now(timezone.utc)
-        # Record what the worker actually loaded instead of the schema default.
-        model_label = str(getattr(backend, "model_id", "openbmb/VoxCPM2"))
-        if getattr(backend, "lora_weights_path", None):
-            model_label += " + LoRA"
-        job.model_version = model_label[:200]
-        job.voice_id = str(getattr(backend, "voice_source", "unknown"))[:100]
         db.commit()
 
         try:
+            backend = backends.get(job.model_version)
+            # Record what the worker actually loaded instead of the schema default.
+            model_id = str(getattr(backend, "model_id", "openbmb/VoxCPM2"))
+            model_label = model_id
+            if getattr(backend, "lora_weights_path", None):
+                model_label += " + LoRA"
+            job.model_version = model_label[:200]
+            job.voice_id = str(getattr(backend, "voice_source", "unknown"))[:100]
+            db.commit()
+
             waveform, sample_rate = synthesize_text(
                 backend,
                 exercise.reference_text,
@@ -138,20 +202,39 @@ def process_job(job_id: str, backend: VoxCPM2Backend) -> None:
                     validation.rms_energy,
                     validation.peak_amplitude,
                 )
-                object_name = f"generated/{exercise.id}.wav"
+                is_default_model = model_id == backends.default_model_id
+                object_name = (
+                    f"generated/{exercise.id}.wav"
+                    if is_default_model
+                    else f"generated/{exercise.id}/{_safe_model_slug(model_id)}.wav"
+                )
                 client.fput_object(settings_bucket, object_name, str(wav_path), content_type="audio/wav")
                 stored = client.stat_object(settings_bucket, object_name)
                 if int(stored.size) != wav_path.stat().st_size:
                     raise RuntimeError(
                         f"Uploaded object size mismatch: stored={stored.size}, local={wav_path.stat().st_size}"
                     )
-                audio = db.scalar(select(AudioFile).where(AudioFile.exercise_id == exercise.id))
+                audio = db.scalar(
+                    select(AudioFile).where(
+                        AudioFile.exercise_id == exercise.id,
+                        AudioFile.model_version == model_id,
+                    )
+                )
                 if audio is None:
+                    audio_id = (
+                        f"audio_{exercise.id}"
+                        if is_default_model
+                        else f"audio_{exercise.id}_{_safe_model_slug(model_id)}"
+                    )[:64]
                     audio = AudioFile(
-                        id=f"audio_{exercise.id}", exercise_id=exercise.id,
+                        id=audio_id,
+                        exercise_id=exercise.id,
+                        model_version=model_id,
                         file_path=f"s3://{settings_bucket}/{object_name}",
-                        file_format="wav", duration=validation.duration,
-                        sample_rate=validation.sample_rate, generation_status="generated",
+                        file_format="wav",
+                        duration=validation.duration,
+                        sample_rate=validation.sample_rate,
+                        generation_status="generated",
                     )
                     db.add(audio)
                     db.flush()
@@ -160,8 +243,10 @@ def process_job(job_id: str, backend: VoxCPM2Backend) -> None:
                     audio.duration = validation.duration
                     audio.sample_rate = validation.sample_rate
                     audio.generation_status = "generated"
-                exercise.audio_file_id = audio.id
-                exercise.review_status = "needs_review"
+                if exercise.audio_file_id is None or is_default_model:
+                    exercise.audio_file_id = audio.id
+                if is_default_model or exercise.review_status != "approved":
+                    exercise.review_status = "needs_review"
                 job.status = "completed"
                 job.completed_at = datetime.now(timezone.utc)
                 db.commit()
@@ -169,12 +254,13 @@ def process_job(job_id: str, backend: VoxCPM2Backend) -> None:
             logger.exception("TTS job %s failed", job_id)
             job.status = "failed"
             job.error_message = str(exc)[:2000]
-            exercise.review_status = (
-                "needs_review"
-                if exercise.audio_file
-                and exercise.audio_file.generation_status == "generated"
-                else "draft"
-            )
+            if exercise.review_status != "approved":
+                exercise.review_status = (
+                    "needs_review"
+                    if exercise.audio_file
+                    and exercise.audio_file.generation_status == "generated"
+                    else "draft"
+                )
             db.commit()
 
 
@@ -186,16 +272,9 @@ def main() -> None:
     if cpu_threads > 0:
         torch.set_num_threads(cpu_threads)
         torch.set_num_interop_threads(max(1, min(4, cpu_threads // 2)))
-    lora_weights = resolve_lora_weights()
-    model = VoxCPM2Backend(
-        model_id=os.getenv("TTS_MODEL_ID", "openbmb/VoxCPM2"),
-        device=os.getenv("TTS_DEVICE", "auto"),
-        voice_source=os.getenv("TTS_VOICE_SOURCE", "woman-2"),
-        inference_timesteps=int(os.getenv("TTS_INFERENCE_STEPS", "12")),
-        lora_weights_path=lora_weights,
-    )
+    backends = BackendManager()
     recover_processing_jobs(queue)
-    logger.info("TTS worker ready")
+    logger.info("TTS worker ready (default model: %s)", backends.default_model_id)
     while True:
         # Move the job to a processing list atomically. A crash leaves it there
         # instead of losing it, and the next worker startup requeues it.
@@ -203,7 +282,7 @@ def main() -> None:
             TTS_QUEUE, TTS_PROCESSING, timeout=0, src="LEFT", dest="RIGHT"
         )
         try:
-            process_job(job_id, model)
+            process_job(job_id, backends)
         except Exception as exc:
             logger.exception("Unhandled error processing TTS job %s", job_id)
             attempts = int(queue.hincrby(TTS_ATTEMPTS, job_id, 1))

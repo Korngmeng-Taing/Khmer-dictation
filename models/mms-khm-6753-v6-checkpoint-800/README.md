@@ -1,0 +1,1 @@
+Khmer MMS v6, speaker 6753, checkpoint 800. Base facebook/mms-tts-khm (CC BY-NC 4.0), Google OpenSLR42 (CC BY-SA 4.0), ylacombe/finetune-hf-vits. Use transformers 4.46.3 VitsModel and AutoTokenizer with normalize.clean_khmer_text. Spell out digits in Khmer.

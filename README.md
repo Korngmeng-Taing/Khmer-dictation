@@ -87,29 +87,25 @@ docker compose ps
 docker compose exec backend alembic upgrade head
 ```
 
-3. **Prepare exercises, then import them (and generated audio manifest if present)**:
-
-```powershell
-# Custom CSV workflow (recommended) - writes data/processed/exercises.json
-.\.venv\Scripts\python.exe .\scripts\prepare_custom_csv.py
-.\.venv\Scripts\python.exe .\scripts\import_to_db.py --activate-all
-```
+3. **Create exercises & generate voices in `/admin`**:
+   - Open `http://localhost:5173/admin`, enter `ADMIN_API_KEY`, create vocabulary or sentence exercises, choose a voice model, click **Generate voice**, and click **Approve**.
 
 4. **Access the application**:
    - Web App: `http://localhost:5173`
+   - Admin Panel: `http://localhost:5173/admin`
    - Backend Swagger Docs: `http://localhost:8000/docs`
    - Health Check: `http://localhost:8000/api/health`
 
-5. **Stop services (preserving PostgreSQL volume)**:
+5. **Stop services (preserving PostgreSQL & MinIO volumes)**:
 
 ```powershell
-docker compose down
+docker compose --profile tts down
 ```
 
-To remove expired anonymous sessions and their attempts, run periodically:
+To remove expired anonymous sessions and their attempts inside Docker:
 
 ```powershell
-.\.venv\Scripts\python.exe .\scripts\cleanup_sessions.py
+docker compose exec backend python -c "from app.db.session import SessionLocal; from app.services.cleanup_service import purge_expired_sessions; from app.core.config import get_settings; db = SessionLocal(); print(purge_expired_sessions(db, get_settings().session_retention_days))"
 ```
 
 ### Admin exercise and TTS workflow
@@ -136,82 +132,12 @@ The Colab fine-tuning notebook exports a LoRA adapter, not the full VoxCPM2 mode
 
 ---
 
-## Data Preparation & Offline Audio Generation (Windows PowerShell)
+## Running Automated Tests (Docker)
 
-Set up the Python virtual environment once:
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r .\backend\requirements.txt
-pip install -r .\scripts\requirements-data.txt
-```
-
-### 1. Prepare Exercises (Custom CSV or Hugging Face Datasets)
-
-**Option A — Custom Curated CSV (Recommended for clean Beginner/Intermediate/Advanced levels):**
-
-1. Copy the UTF-8 template and add your Khmer vocabulary and sentences (save as **CSV UTF-8**):
-
-```powershell
-Copy-Item .\data\curated\custom_exercises.template.csv .\data\curated\custom_exercises.csv
-```
-
-2. Validate, deduplicate, and export `data/processed/exercises.json`:
-
-```powershell
-python .\scripts\prepare_custom_csv.py
-```
-
-**Option B (optional) — Hugging Face Datasets:** the DDD text metadata is public; the Khmer Lexicon requires gated access and `HF_TOKEN`.
-
-```powershell
-python .\scripts\download_data.py --allow-gated-skip
-python .\scripts\prepare_data.py
-```
-
-Outputs are written to `data/processed/` (`sentences.csv`, `vocabulary.csv`, `exercises.json`, `data_quality_report.json`, `data_quality_report.md`). See [`docs/DATA_PREPARATION.md`](docs/DATA_PREPARATION.md).
-
-### 2. Generate Khmer TTS Audio (Recommended: Google Colab GPU)
-
-- Open [`scripts/colab_generate_tts.ipynb`](scripts/colab_generate_tts.ipynb) in Google Colab (T4/L4 GPU), upload `data/processed/exercises.json`, run all cells, and extract `audio_generated.zip` into `audio/generated/`.
-- Or run locally (CPU/GPU, requires `pip install -r .\scripts\requirements-tts.txt`):
-
-```powershell
-python .\scripts\generate_tts.py --limit 10 --include-pending
-```
-
-### 3. Validate Generated Audio & Seed Database
-
-```powershell
-python .\scripts\validate_audio.py
-python .\scripts\import_to_db.py --activate-all
-```
-
-See [`docs/VOXCPM2_TTS.md`](docs/VOXCPM2_TTS.md) for hardware notes.
-
----
-
-## Running Automated Tests
-
-### Backend Tests (Pytest)
-
-```powershell
-Set-Location .\backend
-..\.venv\Scripts\pytest.exe
-```
-
-Or inside Docker:
+### Backend Tests (Pytest in Docker)
 
 ```powershell
 docker compose exec backend pytest
-```
-
-### Data & TTS Pipeline Tests (Pytest)
-
-```powershell
-Set-Location .\scripts
-..\.venv\Scripts\pytest.exe
 ```
 
 ### Frontend Tests (Vitest) & Production Build
@@ -226,16 +152,17 @@ npm run build
 
 ## Documentation
 
-- [`docs/API.md`](docs/API.md) — Backend REST API reference
-- [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md) — Khmer Unicode normalization, code-point vs. grapheme analysis, and CER rules
-- [`docs/DATA_PREPARATION.md`](docs/DATA_PREPARATION.md) — Dataset schemas, licensing, and quality control
-- [`docs/VOXCPM2_TTS.md`](docs/VOXCPM2_TTS.md) — VoxCPM2 TTS setup, voice cloning, and Colab workflow
+- [`docs/PROJECT_METHODOLOGY.md`](docs/PROJECT_METHODOLOGY.md) — How the project was built, models, fine-tuning, tools, and results
+- [`docs/API.md`](docs/API.md) — Backend REST API guide
+- [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md) — How Khmer spelling grading works
+- [`docs/DATA_PREPARATION.md`](docs/DATA_PREPARATION.md) — Data preparation and cleaning guide
+- [`docs/VOXCPM2_TTS.md`](docs/VOXCPM2_TTS.md) — Khmer TTS models and voice generation guide
 
 ---
 
 ## Known Limitations & Future Improvements
 
-- **Audio Generation**: Batch TTS audio generation is intended for Google Colab GPU (`scripts/colab_generate_tts.ipynb`); exercises without generated `.wav` files in `audio/generated/` display an `"Audio Not Generated Yet"` notice rather than failing.
+- **Audio Generation Speed**: Generating `VoxCPM2 + LoRA` audio on CPU takes a few minutes per exercise (Meta MMS takes < 1 second); exercises without generated audio show an `"Audio Not Generated Yet"` notice rather than failing.
 - **Cross-Device Continuity**: Anonymous `localStorage` sessions do not transfer across different browsers/devices; `learning_sessions` includes a nullable `future_account_ref` column for optional future account linking.
 - **Khmer Evaluation**: Character-level comparison cannot automatically accept regional spelling variants unless normalized externally (see [`docs/KHMER_EVALUATION.md`](docs/KHMER_EVALUATION.md)).
 

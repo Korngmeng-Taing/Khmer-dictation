@@ -78,11 +78,14 @@ services:
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env}
       MINIO_AUDIO_BUCKET: ${MINIO_AUDIO_BUCKET:-khmer-audio}
       MINIO_SECURE: "false"
+      MODELS_DIR: /app/models
+      TTS_MODEL_ID: ${TTS_MODEL_ID:-openbmb/VoxCPM2}
     ports:
       - "${HOST_BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:
       - ./audio/generated:/app/audio/generated
       - ./data:/app/data
+      - ./models:/app/models:ro
       - khmerdictation_hf_cache:/root/.cache/huggingface
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
@@ -119,6 +122,10 @@ services:
       TTS_REPEAT_VOCAB: ${TTS_REPEAT_VOCAB:-true}
       TTS_CPU_THREADS: ${TTS_CPU_THREADS:-0}
       TTS_LORA_WEIGHTS: ${TTS_LORA_WEIGHTS:-}
+      MODELS_DIR: /app/models
+      MMS_SPEAKING_RATE: ${MMS_SPEAKING_RATE:-0.88}
+      MMS_NOISE_SCALE: ${MMS_NOISE_SCALE:-0.40}
+      MMS_NOISE_SCALE_DURATION: ${MMS_NOISE_SCALE_DURATION:-0.50}
     volumes:
       - ./models:/app/models
       - khmerdictation_hf_cache:/root/.cache/huggingface

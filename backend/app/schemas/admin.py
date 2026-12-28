@@ -39,6 +39,7 @@ class AdminExerciseResponse(BaseModel):
     tts_completed_at: datetime | None = None
     tts_generation_seconds: float | None = None
     tts_error: str | None = None
+    available_models: list[str] = Field(default_factory=list)
 
 
 class AudioDiagnosticsResponse(BaseModel):

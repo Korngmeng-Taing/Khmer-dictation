@@ -15,6 +15,25 @@ class CategoryResponse(BaseModel):
     exercise_count: int = 0
 
 
+class TTSModelResponse(BaseModel):
+    """Selectable TTS voice/model metadata."""
+
+    id: str
+    label: str
+    backend: str = "voxcpm2"
+    is_default: bool = False
+
+
+class ExerciseAudioVariantResponse(BaseModel):
+    """Generated audio variant available for an exercise."""
+
+    model_id: str
+    label: str
+    audio_url: str
+    duration: float | None = None
+    is_default: bool = False
+
+
 class ExercisePublicResponse(BaseModel):
     """Student-facing exercise payload without reference_text prior to submission."""
 
@@ -30,6 +49,7 @@ class ExercisePublicResponse(BaseModel):
     topic: str | None = None
     subtopic: str | None = None
     definition: str | None = None
+    available_models: list[ExerciseAudioVariantResponse] = Field(default_factory=list)
 
 
 class ExerciseListResponse(BaseModel):

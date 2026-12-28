@@ -192,3 +192,14 @@ def test_failed_forced_regeneration_removes_old_wav(tmp_path: Path) -> None:
     result = generate_batch_audio(exercises, backend=failing, audio_dir=tmp_path, force=True)
     assert result["counts"]["failed"] == 1
     assert not (tmp_path / "ex_001.wav").exists()
+
+
+def test_prepare_mms_text_preserves_word_spaces_and_filters_oov() -> None:
+    """MMS text prep should keep word spaces and drop OOV punctuation like ។."""
+    from tts_pipeline.synthesizer import prepare_mms_text
+
+    allowed = set(" សួស្តីកម្ពុជា")
+    chunks = prepare_mms_text("សួស្តី កម្ពុជា។", allowed_chars=allowed)
+    assert chunks == ["សួស្តី កម្ពុជា"]
+    assert "។" not in chunks[0]
+    assert " " in chunks[0]

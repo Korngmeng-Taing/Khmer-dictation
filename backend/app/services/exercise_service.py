@@ -5,16 +5,22 @@ from __future__ import annotations
 import math
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.models.audio_file import AudioFile
 from app.models.category import Category
 from app.models.exercise import Exercise
-from app.schemas.exercise import CategoryResponse, ExercisePublicResponse
+from app.schemas.exercise import (
+    CategoryResponse,
+    ExerciseAudioVariantResponse,
+    ExercisePublicResponse,
+)
 from app.services.object_storage import stat_audio_object
+from app.services.tts_models import format_model_label
 
 # Avoid one MinIO round-trip per exercise on every list request while still
 # noticing a deleted object within a short window.
@@ -63,18 +69,69 @@ def resolve_audio_path(
     return None
 
 
-def to_public_exercise(exercise: Exercise, audio_dir: Path) -> ExercisePublicResponse:
-    """Map Exercise ORM object to student-facing DTO without reference_text."""
-    af = exercise.audio_file
-    disk_path = resolve_audio_path(audio_dir, exercise.id, af)
+def _audio_variant_available(
+    exercise_id: str,
+    af: AudioFile | None,
+    audio_dir: Path,
+) -> bool:
+    if af is not None and af.generation_status != "generated":
+        return False
+    disk_path = resolve_audio_path(audio_dir, exercise_id, af)
     object_audio = bool(
         af
         and af.file_path.startswith("s3://")
         and _object_audio_available(af.file_path)
     )
-    audio_ok = (disk_path is not None or object_audio) and (
-        af is None or af.generation_status == "generated"
-    )
+    return disk_path is not None or object_audio
+
+
+def select_exercise_audio_file(
+    exercise: Exercise,
+    model_version: str | None = None,
+) -> AudioFile | None:
+    """Return the AudioFile matching model_version, or the primary audio_file."""
+    if not model_version:
+        return exercise.audio_file
+    for af in getattr(exercise, "audio_files", []) or []:
+        if af.model_version == model_version:
+            return af
+    if exercise.audio_file and exercise.audio_file.model_version == model_version:
+        return exercise.audio_file
+    return None
+
+
+def to_public_exercise(exercise: Exercise, audio_dir: Path) -> ExercisePublicResponse:
+    """Map Exercise ORM object to student-facing DTO without reference_text."""
+    af = exercise.audio_file
+    audio_ok = _audio_variant_available(exercise.id, af, audio_dir)
+
+    variants: list[ExerciseAudioVariantResponse] = []
+    seen_models: set[str] = set()
+    candidates = list(getattr(exercise, "audio_files", []) or [])
+    if af is not None and all(item.id != af.id for item in candidates):
+        candidates.insert(0, af)
+    for variant in candidates:
+        model_id = variant.model_version or "openbmb/VoxCPM2"
+        if model_id in seen_models:
+            continue
+        if not _audio_variant_available(exercise.id, variant, audio_dir):
+            continue
+        seen_models.add(model_id)
+        is_default = bool(af is not None and variant.id == af.id)
+        variants.append(
+            ExerciseAudioVariantResponse(
+                model_id=model_id,
+                label=format_model_label(model_id),
+                audio_url=(
+                    f"/api/audio/{exercise.id}"
+                    if is_default
+                    else f"/api/audio/{exercise.id}?model={quote(model_id, safe='')}"
+                ),
+                duration=variant.duration,
+                is_default=is_default,
+            )
+        )
+
     meta = exercise.source_metadata or {}
     definition = (
         meta.get("hint")
@@ -101,6 +158,7 @@ def to_public_exercise(exercise: Exercise, audio_dir: Path) -> ExercisePublicRes
         topic=meta.get("topic"),
         subtopic=meta.get("subtopic"),
         definition=definition,
+        available_models=variants,
     )
 
 
@@ -181,7 +239,11 @@ def list_exercises(
     stmt = (
         select(Exercise)
         .join(Category, Exercise.category_id == Category.id)
-        .options(joinedload(Exercise.category), joinedload(Exercise.audio_file))
+        .options(
+            joinedload(Exercise.category),
+            joinedload(Exercise.audio_file),
+            selectinload(Exercise.audio_files),
+        )
         .where(*conditions)
         .order_by(
             Exercise.audio_file_id.is_(None).asc(),
@@ -210,7 +272,11 @@ def get_random_exercise(
     base_stmt = (
         select(Exercise)
         .join(Category, Exercise.category_id == Category.id)
-        .options(joinedload(Exercise.category), joinedload(Exercise.audio_file))
+        .options(
+            joinedload(Exercise.category),
+            joinedload(Exercise.audio_file),
+            selectinload(Exercise.audio_files),
+        )
     )
     exercise = db.scalar(
         base_stmt.where(
@@ -236,7 +302,11 @@ def get_active_exercise_or_404(db: Session, exercise_id: str) -> Exercise:
     """Fetch an active exercise with category and audio metadata or raise 404."""
     stmt = (
         select(Exercise)
-        .options(joinedload(Exercise.category), joinedload(Exercise.audio_file))
+        .options(
+            joinedload(Exercise.category),
+            joinedload(Exercise.audio_file),
+            selectinload(Exercise.audio_files),
+        )
         .where(Exercise.id == exercise_id, Exercise.is_active.is_(True))
     )
     exercise = db.scalar(stmt)

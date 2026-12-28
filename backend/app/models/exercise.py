@@ -42,5 +42,11 @@ class Exercise(Base):
 
     category = relationship("Category", back_populates="exercises")
     audio_file = relationship("AudioFile", foreign_keys=[audio_file_id])
+    audio_files = relationship(
+        "AudioFile",
+        primaryjoin="Exercise.id == AudioFile.exercise_id",
+        foreign_keys="[AudioFile.exercise_id]",
+        viewonly=True,
+    )
     tts_jobs = relationship("TTSJob", back_populates="exercise", order_by="TTSJob.created_at")
     attempts = relationship("ExerciseAttempt", back_populates="exercise")

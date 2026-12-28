@@ -1,76 +1,63 @@
-# KhmerDictation Data Preparation Guide
+# Data Preparation Guide
 
-## 1. Datasets & Licensing
+## 1. Main Way: Create Exercises in `/admin`
 
-The default workflow uses a local curated CSV (`data/curated/custom_exercises.csv`) and needs **no external datasets or gated access**. The raw Hugging Face datasets below are optional and only used by `download_data.py` / `prepare_data.py`.
-
-### A. (optional) DDD Khmer Speech Dataset
-- **Source**: `KrorngAI/DDD-Cambodia-khmer-speech-dataset-parquet-000-159-en-translate`
-- **License**: `CC-BY-SA-4.0`
-- **Attribution**: Digital Divide Data Cambodia (DDD-Cambodia); English translations via TranslateKH (KHUN Kimang).
-- **Inspected Schema** (`default/train`, 59,994 rows across 34 Parquet shards):
-  - `audio` (`Audio(16000)`) — **explicitly excluded during download** via Parquet column projection.
-  - `transcript` (`string`)
-  - `speaker_id` (`string`)
-  - `topic` (`string`)
-  - `subtopic` (`string`)
-  - `paragraph_id` (`int64`)
-  - `sentence_id` (`string`)
-  - `duration` (`float64`)
-  - `en_translate` (`string`)
-- **Restriction**: Original DDD audio is never downloaded or used for TTS training or playback.
-
-### B. (optional, gated) Khmer Lexicon Dataset
-- **Source**: `khopilot/khmer-lexicon`
-- **License**: `CC-BY-4.0`
-- **Access Status**: **Gated** on Hugging Face.
-- **Setup**:
-  1. Log in to Hugging Face and request/accept access at `https://huggingface.co/datasets/khopilot/khmer-lexicon`.
-  2. Create a read-only Hugging Face access token and set `HF_TOKEN=hf_...` in `.env` (never commit `.env`).
-  3. Re-run `download_data.py --dataset lexicon` and `prepare_data.py`.
+In normal use, you do **not** need CSV files or external datasets.
+Open `/admin`, sign in with `ADMIN_API_KEY`, create any vocabulary or sentence exercise, choose a voice model, click **Generate voice**, listen to the audio, and click **Approve** to publish it. All generated audio is saved automatically in MinIO.
 
 ---
 
-## 2. Cleaning, Normalization & Classification Rules
+## 2. Optional Way: Bulk Import from a Custom CSV
 
-1. **Unicode Normalization**: `unicodedata.normalize("NFC", text)` plus outer/repeated whitespace normalization. All meaningful Khmer signs, vowels, coeng subscripts (`្`), and diacritics are preserved without rewriting reference sentences.
-2. **Invalid Text Filtering**: Rejects empty values, HTML/URLs, control or Unicode replacement characters (`\uFFFD`), strings with no Khmer characters, strings with `< 65%` Khmer ratio (excluding punctuation/whitespace) for sentences (`< 80%` for vocabulary), and malformed coeng sequences (`\u17D2` not followed by a valid base consonant/independent vowel).
-3. **Length Filtering**: Sentences must have between `8` and `180` visible characters; vocabulary entries must have `<= 40` visible characters, `1–3` tokens, and no sentence-ending punctuation.
-4. **Deduplication**: Exact canonical normalized-text deduplication while recording duplicate counts.
-5. **Difficulty Assignment**:
-   - Sentences: `beginner` (`<= 50` visible chars and `<= 7` coengs), `intermediate` (`<= 95` visible chars and `<= 15` coengs), `advanced` (above those thresholds).
-   - Vocabulary: `beginner` (no spaces, not starting with `ការ`, `<= 10` visible chars, `<= 2` coengs, 1–2 syllables), `intermediate` (`<= 22` visible chars and `<= 5` coengs), `advanced` (above those thresholds).
-6. **Review Status**: Every exported item starts with `review_status = "pending_review"` so educational suitability can be audited before activation.
+If you ever want to bulk-import many exercises from a CSV file (`data/curated/custom_exercises.csv`):
+
+1. Copy the template file:
+
+```powershell
+Copy-Item .\data\curated\custom_exercises.template.csv .\data\curated\custom_exercises.csv
+```
+
+2. Edit `data/curated/custom_exercises.csv` and save it as **CSV UTF-8** with these columns:
+   - `exercise_type`: `vocabulary` or `sentence`
+   - `difficulty`: `beginner`, `intermediate`, or `advanced`
+   - `reference_text`: exact Khmer text
+   - `meaning`: optional English or Khmer meaning
+   - `review_status`: `approved` or `pending_review`
+
+3. Clean, check for duplicates, and export `data/processed/exercises.json` (requires Python with `scripts/requirements-data.txt` if run outside Docker):
+
+```powershell
+python .\scripts\prepare_custom_csv.py
+```
+
+4. Generate or validate audio, then import into PostgreSQL:
+
+```powershell
+python .\scripts\generate_tts.py --include-pending
+python .\scripts\validate_audio.py
+python .\scripts\import_to_db.py --activate-all
+```
+
+*(You can also add exercises and generate voices directly in the `/admin` web page.)*
 
 ---
 
-## 3. Running on Windows PowerShell
+## 2. Optional Way: Hugging Face Text Datasets
 
-Activate the Python virtual environment and install data dependencies:
+If you want to build exercises from public Hugging Face datasets instead of a custom CSV, you can use `download_data.py` and `prepare_data.py`.
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-pip install -r .\scripts\requirements-data.txt
-```
+### A. DDD Khmer Speech Dataset (Text Only)
+- **Source**: `KrorngAI/DDD-Cambodia-khmer-speech-dataset-parquet-000-159-en-translate` (`CC-BY-SA-4.0`)
+- **Note**: Only text and metadata columns are downloaded. The original audio column is skipped and never used.
 
-### Run Unit Tests
+### B. Khmer Lexicon Dataset (Gated)
+- **Source**: `khopilot/khmer-lexicon` (`CC-BY-4.0`)
+- **Setup**: Request access on Hugging Face, add `HF_TOKEN=hf_...` to `.env`, then run `download_data.py --dataset lexicon`.
 
-```powershell
-Set-Location .\scripts
-pytest
-```
-
-### Download & Inspect Raw Datasets
-
-Download DDD text/metadata shards (excluding audio) and attempt Lexicon (or add `--allow-gated-skip` if `HF_TOKEN` is not yet configured):
+### Run the Optional Pipeline
 
 ```powershell
 python .\scripts\download_data.py --max-ddd-shards 8 --allow-gated-skip
-```
-
-### Clean, Classify & Export
-
-```powershell
 python .\scripts\prepare_data.py
 ```
 
@@ -78,37 +65,26 @@ Outputs are written to `data/processed/`:
 - `sentences.csv`
 - `vocabulary.csv`
 - `exercises.json`
-- `data_quality_report.json`
-- `data_quality_report.md`
+- `data_quality_report.json` and `data_quality_report.md`
 
 ---
 
-## 4. Custom Curated CSV Workflow (Alternative to Raw Datasets)
+## 3. Text Cleaning and Difficulty Rules
 
-If you prefer to curate your own clean Khmer vocabulary and sentences with exact `beginner` / `intermediate` / `advanced` levels:
+1. **Unicode Cleanup**: Normalizes Khmer text to NFC and cleans extra spaces while keeping all Khmer vowels, subscript coengs (`្`), and diacritics.
+2. **Bad Text Removal**: Drops empty rows, links/HTML, broken coeng sequences, and rows without enough Khmer characters (`< 65%` for sentences, `< 80%` for vocabulary).
+3. **Length Limits**:
+   - Sentences: `8` to `180` visible characters.
+   - Vocabulary: up to `40` visible characters, `1–3` words, no sentence-ending punctuation.
+4. **Duplicate Removal**: Removes exact duplicate texts automatically.
+5. **Difficulty Levels**:
+   - **Sentences**: Beginner (`<= 50` chars, `<= 7` coengs), Intermediate (`<= 95` chars, `<= 15` coengs), Advanced (above that).
+   - **Vocabulary**: Beginner (`<= 10` chars, `<= 2` coengs, no spaces, 1–2 syllables), Intermediate (`<= 22` chars, `<= 5` coengs), Advanced (above that).
+6. **Review Status**: Imported raw records start as `pending_review` until reviewed.
 
-1. Copy the template to `data/curated/custom_exercises.csv`:
-
-```powershell
-Copy-Item .\data\curated\custom_exercises.template.csv .\data\curated\custom_exercises.csv
-```
-
-2. Edit `data/curated/custom_exercises.csv` and save as **CSV UTF-8** with columns:
-   - `exercise_type`: `vocabulary` or `sentence`
-   - `difficulty`: `beginner`, `intermediate`, or `advanced`
-   - `reference_text`: exact Khmer text
-   - `meaning`: optional English translation or Khmer definition
-   - `review_status`: `approved` or `pending_review`
-
-3. Validate, deduplicate, and export `data/processed/exercises.json`:
+### Run Data Tests
 
 ```powershell
-python .\scripts\prepare_custom_csv.py
-```
-
-4. Generate audio in Google Colab (`scripts/colab_generate_tts.ipynb`), extract `.wav` files into `audio/generated/`, and import into PostgreSQL:
-
-```powershell
-python .\scripts\validate_audio.py
-python .\scripts\import_to_db.py --activate-all
+Set-Location .\scripts
+pytest
 ```

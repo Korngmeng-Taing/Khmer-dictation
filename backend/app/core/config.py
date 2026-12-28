@@ -35,6 +35,8 @@ class Settings(BaseSettings):
         alias="CORS_ORIGINS",
     )
     audio_dir: str = Field(default="./audio/generated", alias="AUDIO_DIR")
+    models_dir: str = Field(default="./models", alias="MODELS_DIR")
+    default_tts_model: str = Field(default="openbmb/VoxCPM2", alias="TTS_MODEL_ID")
     ocr_warmup_enabled: bool = Field(default=False, alias="OCR_WARMUP_ENABLED")
     session_retention_days: int = Field(default=180, alias="SESSION_RETENTION_DAYS", ge=1)
     admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
@@ -76,6 +78,18 @@ class Settings(BaseSettings):
     def resolved_audio_dir(self) -> Path:
         """Resolve AUDIO_DIR reliably across Docker (/app) and local Windows runs."""
         raw = Path(self.audio_dir)
+        if raw.is_absolute():
+            return raw
+        project_candidate = (PROJECT_ROOT / raw).resolve()
+        if project_candidate.exists():
+            return project_candidate
+        return raw.resolve()
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def resolved_models_dir(self) -> Path:
+        """Resolve MODELS_DIR reliably across Docker (/app/models) and local runs."""
+        raw = Path(self.models_dir)
         if raw.is_absolute():
             return raw
         project_candidate = (PROJECT_ROOT / raw).resolve()

@@ -6,6 +6,9 @@ interface AdminAudioPlayerProps {
   exerciseId: string;
   token: string;
   audioStatus: string;
+  selectedModel?: string;
+  selectedModelLabel?: string;
+  availableModels?: string[];
   onRegenerated?: () => void;
 }
 
@@ -38,6 +41,9 @@ export function AdminAudioPlayer({
   exerciseId,
   token,
   audioStatus,
+  selectedModel,
+  selectedModelLabel,
+  availableModels,
   onRegenerated,
 }: AdminAudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -55,6 +61,11 @@ export function AdminAudioPlayer({
   const [regenerating, setRegenerating] = useState(false);
   const [regenerateStatus, setRegenerateStatus] = useState<string | null>(null);
 
+  const hasModelAudio = selectedModel
+    ? (availableModels ?? []).includes(selectedModel)
+    : audioStatus === "generated";
+  const modelLabel = selectedModelLabel ?? selectedModel ?? "default model";
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -63,9 +74,11 @@ export function AdminAudioPlayer({
   }, []);
 
   useEffect(() => {
-    if (audioStatus !== "generated") {
+    if (!hasModelAudio) {
       setBlobUrl(null);
       setDiagnostics(null);
+      setError(null);
+      setDiagnosticsError(null);
       return;
     }
     let cancelled = false;
@@ -79,8 +92,8 @@ export function AdminAudioPlayer({
     void (async () => {
       try {
         const [blob, diag] = await Promise.allSettled([
-          apiClient.adminGetAudio(token, exerciseId),
-          apiClient.adminGetAudioDiagnostics(token, exerciseId),
+          apiClient.adminGetAudio(token, exerciseId, selectedModel),
+          apiClient.adminGetAudioDiagnostics(token, exerciseId, selectedModel),
         ]);
         if (cancelled) return;
         if (blob.status === "fulfilled") {
@@ -113,7 +126,7 @@ export function AdminAudioPlayer({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [audioStatus, exerciseId, retryKey, token]);
+  }, [hasModelAudio, exerciseId, retryKey, selectedModel, token]);
 
   useEffect(() => {
     if (audioRef.current && blobUrl) {
@@ -166,7 +179,10 @@ export function AdminAudioPlayer({
     if (!blobUrl) return;
     const link = document.createElement("a");
     link.href = blobUrl;
-    link.download = `${exerciseId}.wav`;
+    const suffix = selectedModel
+      ? `_${selectedModel.replace(/[^a-zA-Z0-9._-]+/g, "_")}`
+      : "";
+    link.download = `${exerciseId}${suffix}.wav`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -174,18 +190,18 @@ export function AdminAudioPlayer({
 
   const regenerate = async () => {
     setRegenerating(true);
-    setRegenerateStatus("Queueing voice generation…");
+    setRegenerateStatus(`Queueing voice generation (${modelLabel})…`);
     setError(null);
     try {
-      await apiClient.adminGenerateAudio(token, exerciseId);
+      await apiClient.adminGenerateAudio(token, exerciseId, selectedModel);
       const deadline = Date.now() + 15 * 60 * 1000;
       while (Date.now() < deadline) {
         await new Promise((resolve) => window.setTimeout(resolve, 3000));
         if (!mountedRef.current) return;
         const item = await apiClient.adminGetExercise(token, exerciseId);
-        setRegenerateStatus(`TTS status: ${item.tts_job_status ?? "queued"}`);
+        setRegenerateStatus(`TTS status (${modelLabel}): ${item.tts_job_status ?? "queued"}`);
         if (item.tts_job_status === "completed") {
-          setRegenerateStatus("Voice regenerated.");
+          setRegenerateStatus(`Voice regenerated (${modelLabel}).`);
           setRetryKey((key) => key + 1);
           onRegenerated?.();
           return;
@@ -209,7 +225,7 @@ export function AdminAudioPlayer({
 
   return (
     <div className="w-full rounded-2xl border border-stone-200 bg-[#FAF8F5] p-4">
-      {audioStatus === "generated" ? (
+      {hasModelAudio ? (
         <>
           <audio
             ref={audioRef}
@@ -334,9 +350,27 @@ export function AdminAudioPlayer({
           )}
         </>
       ) : (
-        <p className="text-sm text-amber-800">
-          No generated audio yet. Use “Generate voice” to queue synthesis.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-amber-800">
+            No generated audio yet for <span className="font-semibold">{modelLabel}</span>. Use “Generate voice” to queue synthesis.
+          </p>
+          <button
+            type="button"
+            onClick={() => void regenerate()}
+            disabled={regenerating}
+            className="rounded-xl bg-amber-100 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-200 disabled:opacity-50"
+          >
+            {regenerating ? "Generating…" : `Generate (${modelLabel})`}
+          </button>
+          {regenerateStatus && (
+            <p className="w-full text-xs font-medium text-stone-500">{regenerateStatus}</p>
+          )}
+          {error && (
+            <p className="w-full text-xs font-medium text-rose-600" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
       )}
 
       <div className="mt-4 border-t border-stone-200 pt-3">

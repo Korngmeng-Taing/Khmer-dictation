@@ -9,6 +9,8 @@ import { useUiLang } from "../context/LanguageContext";
 import { useAnonymousSession } from "../context/SessionContext";
 import type { ExercisePublic } from "../types/api";
 
+const TTS_MODEL_STORAGE_KEY = "khmerdictation:tts_model";
+
 function DictationPage() {
   const { exerciseId } = useParams<{ exerciseId: string }>();
   const navigate = useNavigate();
@@ -16,6 +18,13 @@ function DictationPage() {
   const { ensureSession } = useAnonymousSession();
 
   const [exercise, setExercise] = useState<ExercisePublic | null>(null);
+  const [selectedModel, setSelectedModel] = useState<string>(() => {
+    try {
+      return localStorage.getItem(TTS_MODEL_STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
   const [answer, setAnswer] = useState("");
   const [showHint, setShowHint] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -103,6 +112,23 @@ function DictationPage() {
     }
   };
 
+  const availableModels = exercise?.available_models ?? [];
+  const activeVariant =
+    availableModels.find((m) => m.model_id === selectedModel) ??
+    availableModels.find((m) => m.is_default) ??
+    availableModels[0] ??
+    null;
+  const effectiveAudioUrl = activeVariant?.audio_url ?? exercise?.audio_url ?? null;
+
+  const handleModelChange = (modelId: string) => {
+    setSelectedModel(modelId);
+    try {
+      localStorage.setItem(TTS_MODEL_STORAGE_KEY, modelId);
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
+  };
+
   return (
     <Layout>
       <div className="mx-auto max-w-4xl">
@@ -166,8 +192,33 @@ function DictationPage() {
               <DifficultyBadge difficulty={exercise.difficulty} />
             </div>
 
+            {availableModels.length > 1 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-stone-200/80 bg-stone-50/70 px-4 py-2.5">
+                <label
+                  htmlFor="tts-model-select"
+                  className={`text-xs font-semibold text-stone-700 ${
+                    lang === "km" ? "font-khmer" : ""
+                  }`}
+                >
+                  {lang === "km" ? "សំឡេង / ម៉ូដែល" : "Voice Model"}
+                </label>
+                <select
+                  id="tts-model-select"
+                  value={activeVariant?.model_id ?? ""}
+                  onChange={(e) => handleModelChange(e.target.value)}
+                  className="rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-800 shadow-sm focus:border-teal-500 focus:outline-none"
+                >
+                  {availableModels.map((variant) => (
+                    <option key={variant.model_id} value={variant.model_id}>
+                      {variant.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <AudioPlayer
-              audioUrl={exercise.audio_url}
+              audioUrl={effectiveAudioUrl}
               audioAvailable={exercise.audio_available}
             />
 

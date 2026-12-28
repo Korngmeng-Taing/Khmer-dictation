@@ -6,6 +6,7 @@ import type {
   HandwritingRecognizeResponse,
   HistoryListResponse,
   SessionInfo,
+  TTSModelOption,
   AdminExercise,
   AdminAudioDiagnostics,
 } from "../types/api";
@@ -128,19 +129,26 @@ export const apiClient = {
     );
   },
 
-  adminGetAudio(token: string, exerciseId: string): Promise<Blob> {
+  getTtsModels(): Promise<TTSModelOption[]> {
+    return requestJson<TTSModelOption[]>("/api/tts-models");
+  },
+
+  adminGetAudio(token: string, exerciseId: string, model?: string): Promise<Blob> {
+    const query = model ? `?model=${encodeURIComponent(model)}` : "";
     return requestBlob(
-      `/api/admin/exercises/${encodeURIComponent(exerciseId)}/audio`,
+      `/api/admin/exercises/${encodeURIComponent(exerciseId)}/audio${query}`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
   },
 
   adminGetAudioDiagnostics(
     token: string,
-    exerciseId: string
+    exerciseId: string,
+    model?: string
   ): Promise<AdminAudioDiagnostics> {
+    const query = model ? `?model=${encodeURIComponent(model)}` : "";
     return requestJson<AdminAudioDiagnostics>(
-      `/api/admin/exercises/${encodeURIComponent(exerciseId)}/audio/diagnostics`,
+      `/api/admin/exercises/${encodeURIComponent(exerciseId)}/audio/diagnostics${query}`,
       { headers: { Authorization: `Bearer ${token}` } }
     );
   },
@@ -173,8 +181,9 @@ export const apiClient = {
     });
   },
 
-  adminGenerateAudio(token: string, exerciseId: string): Promise<unknown> {
-    return requestJson(`/api/admin/exercises/${encodeURIComponent(exerciseId)}/generate-audio`, {
+  adminGenerateAudio(token: string, exerciseId: string, model?: string): Promise<unknown> {
+    const query = model ? `?model=${encodeURIComponent(model)}` : "";
+    return requestJson(`/api/admin/exercises/${encodeURIComponent(exerciseId)}/generate-audio${query}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
     });

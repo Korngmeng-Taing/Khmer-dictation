@@ -10,6 +10,7 @@ from app.schemas.exercise import (
     CategoryResponse,
     ExerciseListResponse,
     ExercisePublicResponse,
+    TTSModelResponse,
 )
 from app.services.exercise_service import (
     get_active_exercise_or_404,
@@ -17,8 +18,10 @@ from app.services.exercise_service import (
     list_categories,
     list_exercises,
     resolve_audio_path,
+    select_exercise_audio_file,
     to_public_exercise,
 )
+from app.services.tts_models import discover_tts_models
 
 router = APIRouter(tags=["exercises"])
 
@@ -103,17 +106,43 @@ def read_exercise(
     return to_public_exercise(exercise, settings.resolved_audio_dir)
 
 
+@router.get("/api/tts-models", response_model=list[TTSModelResponse])
+def read_tts_models(settings: Settings = Depends(get_settings)) -> list[TTSModelResponse]:
+    """List available TTS voice/model options configured on the server."""
+    models = discover_tts_models(
+        models_dir=settings.resolved_models_dir,
+        default_model_id=settings.default_tts_model,
+    )
+    return [
+        TTSModelResponse(
+            id=m.id,
+            label=m.label,
+            backend=m.backend,
+            is_default=m.is_default,
+        )
+        for m in models
+    ]
+
+
 @router.get("/api/audio/{exercise_id}")
 def stream_exercise_audio(
     exercise_id: str,
+    model: str | None = Query(default=None, min_length=1, max_length=200),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> FileResponse:
     """Stream pre-generated WAV audio file for an active exercise."""
     exercise = get_active_exercise_or_404(db, exercise_id)
-    audio_file = exercise.audio_file
-    audio_path = resolve_audio_path(
-        settings.resolved_audio_dir, exercise.id, audio_file
+    audio_file = select_exercise_audio_file(exercise, model)
+    if model and audio_file is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Audio file not available for model '{model}'.",
+        )
+    audio_path = (
+        None
+        if model and audio_file and audio_file.file_path.startswith("s3://")
+        else resolve_audio_path(settings.resolved_audio_dir, exercise.id, audio_file)
     )
     # Keep this consistent with `audio_available` in the exercise payload:
     # a file on disk only counts when its record is marked generated.

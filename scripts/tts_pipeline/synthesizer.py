@@ -273,6 +273,145 @@ class VoxCPM2Backend:
         return arr
 
 
+class MmsVitsBackend:
+    """Local or HF-hosted MMS VITS (transformers.VitsModel) inference backend."""
+
+    def __init__(
+        self,
+        model_id: str,
+        model_path: str | Path,
+        *,
+        device: str = "auto",
+        voice_source: str = "mms-vits",
+        speaking_rate: float | None = None,
+        noise_scale: float | None = None,
+        noise_scale_duration: float | None = None,
+    ) -> None:
+        import importlib.util
+        import torch
+        from transformers import AutoTokenizer, VitsModel
+
+        self._torch = torch
+        self.model_id = model_id
+        self.model_path = str(model_path)
+        self.lora_weights_path = None
+        self.voice_source = voice_source
+        self.append_vocab_period = False
+
+        if device == "auto":
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        else:
+            self.device = device
+
+        self._tokenizer = AutoTokenizer.from_pretrained(self.model_path)
+        self._model = VitsModel.from_pretrained(self.model_path).to(self.device)
+        self._model.eval()
+
+        # Respect the model's own config.json values when overrides are not supplied.
+        if speaking_rate is not None:
+            self._model.config.speaking_rate = float(speaking_rate)
+        if noise_scale is not None:
+            self._model.config.noise_scale = float(noise_scale)
+        if noise_scale_duration is not None:
+            self._model.config.noise_scale_duration = float(noise_scale_duration)
+
+        # Load optional sidecar normalize.py (clean_khmer_text) bundled with a fine-tuned model.
+        self._custom_cleaner = None
+        norm_path = Path(self.model_path) / "normalize.py"
+        if norm_path.is_file():
+            try:
+                spec = importlib.util.spec_from_file_location("mms_model_normalize", str(norm_path))
+                if spec and spec.loader:
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    cleaner = getattr(mod, "clean_khmer_text", None)
+                    if callable(cleaner):
+                        self._custom_cleaner = cleaner
+                        logger.info("Loaded sidecar text normalizer from %s", norm_path)
+            except Exception as exc:
+                logger.warning("Failed to load sidecar normalize.py at %s: %s", norm_path, exc)
+
+        self._vocab_chars = set(self._tokenizer.get_vocab().keys())
+        self.sample_rate = int(getattr(self._model.config, "sampling_rate", 16000))
+        logger.info(
+            "Loaded MMS VITS model %s from %s (sample_rate=%d Hz, device=%s, rate=%.2f, noise=%.2f, dur_noise=%.2f)",
+            self.model_id,
+            self.model_path,
+            self.sample_rate,
+            self.device,
+            float(getattr(self._model.config, "speaking_rate", 1.0)),
+            float(getattr(self._model.config, "noise_scale", 0.667)),
+            float(getattr(self._model.config, "noise_scale_duration", 0.8)),
+        )
+
+    def prepare_text(self, reference_text: str) -> list[str]:
+        """Prepare Khmer text for MMS VITS using sidecar normalize.py when bundled."""
+        if self._custom_cleaner is not None:
+            text = unicodedata.normalize("NFC", reference_text).replace("\u200B", "").strip()
+            if not text:
+                return []
+            # Expand digits and Khmer numerals into Khmer words before calling normalize.py.
+            text = _expand_numbers_for_tts(text.translate(KH_DIGITS))
+            # Strip any leftover numeric digits so strict cleaners never raise.
+            text = re.sub(r"\d+", "", text)
+            cleaned = str(self._custom_cleaner(text)).strip()
+            if not cleaned:
+                return []
+            if len(cleaned) <= MAX_PART_CHARS:
+                return [cleaned]
+            chunks: list[str] = []
+            current = ""
+            for phrase in cleaned.split(" "):
+                if current and len(current) + 1 + len(phrase) > MAX_PART_CHARS:
+                    chunks.append(current)
+                    current = phrase
+                else:
+                    current = f"{current} {phrase}" if current else phrase
+            if current:
+                chunks.append(current)
+            return chunks
+        return prepare_mms_text(reference_text, allowed_chars=self._vocab_chars)
+
+    def synthesize_chunk(
+        self,
+        text: str,
+        seed: int,
+        *,
+        cfg_value: float | None = None,
+        retry_badcase: bool = True,
+    ) -> np.ndarray:
+        """Generate waveform for one short Khmer segment using MMS VITS."""
+        del cfg_value, retry_badcase
+        self._torch.manual_seed(seed)
+        if self.device == "cuda" and self._torch.cuda.is_available():
+            self._torch.cuda.manual_seed_all(seed)
+
+        inputs = self._tokenizer(text, return_tensors="pt")
+        inputs = {k: v.to(self.device) for k, v in inputs.items()}
+        with self._torch.no_grad():
+            waveform = self._model(**inputs).waveform
+        arr = np.asarray(waveform.squeeze(0).cpu().numpy(), dtype=np.float32)
+        if arr.ndim > 1:
+            arr = arr.mean(axis=-1)
+        if arr.size > 0:
+            # Remove DC offset, strip low-end VITS rumble (<80 Hz), and apply 10 ms edge fades.
+            arr = arr - float(np.mean(arr))
+            if arr.size >= 32 and self.sample_rate >= 8000:
+                try:
+                    from scipy.signal import butter, filtfilt
+
+                    b, a = butter(2, 80.0 / (0.5 * self.sample_rate), btype="high")
+                    arr = filtfilt(b, a, arr).astype(np.float32)
+                except Exception:
+                    pass
+            fade = min(int(0.01 * self.sample_rate), arr.size // 4)
+            if fade > 1:
+                ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+                arr[:fade] *= ramp
+                arr[-fade:] *= ramp[::-1]
+        return arr
+
+
 def _num_to_khmer_words(num_str: str) -> str:
     """Convert an integer digit string to Khmer words."""
     n = int(num_str)
@@ -451,6 +590,97 @@ def prepare_tts_text(reference_text: str) -> list[str]:
     return chunks or [text]
 
 
+def prepare_mms_text(
+    reference_text: str,
+    *,
+    allowed_chars: set[str] | None = None,
+) -> list[str]:
+    """Prepare Khmer text for MMS VITS (keeps word spaces and strips OOV punctuation)."""
+    text = unicodedata.normalize("NFC", reference_text).replace("\u200B", "").strip()
+    if not text:
+        return []
+
+    text = _expand_numbers_for_tts(text.translate(KH_DIGITS))
+
+    # Expand Khmer repetition sign (ៗ)
+    if "ៗ" in text:
+        try:
+            from khmernltk import word_tokenize
+
+            tokens = word_tokenize(text)
+            expanded: list[str] = []
+            prev_word = ""
+            for tok in tokens:
+                if "ៗ" in tok:
+                    for idx, seg in enumerate(tok.split("ៗ")):
+                        if idx > 0 and prev_word:
+                            expanded.append(prev_word)
+                        if seg:
+                            expanded.append(seg)
+                            if seg.strip():
+                                prev_word = seg
+                else:
+                    expanded.append(tok)
+                    if tok.strip():
+                        prev_word = tok
+            text = " ".join(tok.strip() for tok in expanded if tok.strip())
+        except ImportError:
+            text = re.sub(
+                r"(\S*?)\s*ៗ",
+                lambda m: m.group(1) + " " + ((KH_SYLLABLE_RE.findall(m.group(1)) or [""])[-1]),
+                text,
+            )
+
+    # Split clauses at sentence/clause punctuation so MMS gets natural pauses
+    raw_clauses = [
+        clause.strip()
+        for clause in re.split(r"[។៕?!,;:]+", text)
+        if clause.strip()
+    ]
+    if not raw_clauses:
+        raw_clauses = [text]
+
+    word_tokenize_fn = None
+    try:
+        from khmernltk import word_tokenize as word_tokenize_fn
+    except ImportError:
+        word_tokenize_fn = None
+
+    chunks: list[str] = []
+    for clause in raw_clauses:
+        if word_tokenize_fn is not None:
+            words = [w.strip() for w in word_tokenize_fn(clause) if w.strip()]
+            spaced = " ".join(words)
+        else:
+            spaced = re.sub(r"\s+", " ", clause).strip()
+
+        if allowed_chars is not None:
+            filtered = "".join(
+                ch if ch in allowed_chars else (" " if ch.isspace() else "")
+                for ch in spaced
+            )
+            spaced = re.sub(r"\s+", " ", filtered).strip()
+
+        if not spaced:
+            continue
+
+        if len(spaced) <= MAX_PART_CHARS:
+            chunks.append(spaced)
+            continue
+
+        current = ""
+        for word in spaced.split(" "):
+            if current and len(current) + 1 + len(word) > MAX_PART_CHARS:
+                chunks.append(current)
+                current = word
+            else:
+                current = f"{current} {word}" if current else word
+        if current:
+            chunks.append(current)
+
+    return chunks
+
+
 def synthesize_text(
     backend: TTSBackend,
     reference_text: str,
@@ -468,17 +698,19 @@ def synthesize_text(
     Vocabulary items are read twice with a short pause (matching the Colab
     generator), and every clip is peak-normalized and edge-padded.
     """
-    parts = prepare_tts_text(reference_text)
+    prepare_fn = getattr(backend, "prepare_text", None)
+    parts = prepare_fn(reference_text) if callable(prepare_fn) else prepare_tts_text(reference_text)
     if not parts:
         raise ValueError("Cannot synthesize empty text")
 
     is_vocab = exercise_type == "vocabulary"
+    append_period = bool(getattr(backend, "append_vocab_period", True))
     sr = backend.sample_rate
     gap = np.zeros(int(pause_seconds * sr), dtype=np.float32)
     pieces: list[np.ndarray] = []
 
     for idx, part in enumerate(parts):
-        chunk = f"{part}។" if (is_vocab and not part.endswith("។")) else part
+        chunk = f"{part}។" if (is_vocab and append_period and not part.endswith("។")) else part
         wav = backend.synthesize_chunk(
             chunk,
             seed=seed + idx,

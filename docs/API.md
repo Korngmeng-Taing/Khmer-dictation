@@ -1,56 +1,70 @@
-# KhmerDictation Backend API Documentation
+# KhmerDictation API Guide
 
-FastAPI interactive Swagger UI is available at `/docs` and ReDoc at `/redoc`.
-Both are **disabled when `APP_ENV=production`** (along with `/openapi.json`).
+Interactive API docs are available at `/docs` (Swagger UI) and `/redoc`.
+Both are **turned off** when `APP_ENV=production`.
 
-## Privacy & Anonymous Sessions (No Authentication)
+## 1. Student Sessions (No Login Needed)
 
-KhmerDictation MVP does **not** use login, registration, passwords, or JWT authentication.
-Students start immediately using an anonymous browser UUID (`session_id`) persisted in `localStorage`.
-The `session_id` is strictly an anonymous browser identifier for local-device continuity, not a secure authentication token.
+Students do not need an account, email, or password.
+The browser creates a random anonymous `session_id` (UUID) and saves it in `localStorage` so progress stays on the same device.
+
+Admin endpoints (`/api/admin/...`) require a Bearer token matching `ADMIN_API_KEY` in `.env`:
+`Authorization: Bearer <ADMIN_API_KEY>`
 
 ---
 
-## Rate Limits
+## 2. Rate Limits
 
-Because there is no authentication, per-client rate limits protect abuse-prone endpoints.
-Limits are keyed by the client IP (right-most `X-Forwarded-For` entry behind the nginx proxy). Docker Compose stores them in Redis; one-process local development defaults to memory:
+To prevent abuse, these student endpoints have per-IP rate limits (defined in `backend/app/core/rate_limit.py`):
 
 | Endpoint | Limit |
 |---|---|
-| `POST /api/dictation/recognize-handwriting` | 30 / minute |
-| `POST /api/dictation/submit` | 120 / minute |
-| `POST /api/sessions` | 60 / minute |
+| `POST /api/dictation/recognize-handwriting` | 30 requests / minute |
+| `POST /api/dictation/submit` | 120 requests / minute |
+| `POST /api/sessions` | 60 requests / minute |
 
-Exceeding a limit returns `429 Too Many Requests` with `{ "detail": "Too many requests. Please wait a moment and try again." }`
-and a `Retry-After: 60` header. Limits are defined in `backend/app/core/rate_limit.py`.
+If a limit is reached, the API returns `429 Too Many Requests` with a `Retry-After: 60` header.
 
 ---
 
-## Endpoints
+## 3. Endpoints
 
 ### Health
-- `GET /api/health` — Returns service metadata and live PostgreSQL connectivity (`200 OK` or `503 Service Unavailable`).
+- `GET /api/health` — Checks if the backend and PostgreSQL database are healthy (`200 OK` or `503`).
 
-### Anonymous Sessions & Progress
-- `POST /api/sessions` — Creates and persists a new anonymous `learning_sessions` UUID.
-- `GET /api/sessions/{session_id}` — Validates UUID format, retrieves the session, and updates `last_active_at`.
-- `GET /api/sessions/{session_id}/history?page=1&page_size=20` — Paginated attempt history ordered newest first.
-- `GET /api/sessions/{session_id}/dashboard` — Real database aggregates: `total_attempts`, `completed_exercises`, `average_accuracy`, `highest_accuracy`, `accuracy_by_difficulty`, `accuracy_by_category`, `recent_attempts`, and `activity_over_time`.
+### Student Sessions & Progress
+- `POST /api/sessions` — Creates a new anonymous learning session.
+- `GET /api/sessions/{session_id}` — Loads a session and updates `last_active_at`.
+- `GET /api/sessions/{session_id}/history?page=1&page_size=20` — Lists past attempts, newest first.
+- `GET /api/sessions/{session_id}/dashboard` — Returns total attempts, completed exercises, average and highest accuracy, and breakdown by difficulty, category, and date.
 
-### Exercises & Audio
+### Exercises, Voice Models & Audio
 - `GET /api/categories` — Lists categories with active exercise counts.
-- `GET /api/exercises?exercise_type=sentence&difficulty=beginner&category=greetings&page=1&page_size=12` — Paginated active exercises. **Never returns `reference_text`.**
-- `GET /api/exercises/random?exercise_type=...&difficulty=...&category=...` — One random active exercise matching filters. **Never returns `reference_text`.**
-- `GET /api/exercises/{exercise_id}` — Single active exercise metadata. **Never returns `reference_text`.**
-- `GET /api/audio/{exercise_id}` — Streams pre-generated `.wav` audio from persistent `AUDIO_DIR` (`audio/wav`; 404 when no generated audio exists).
+- `GET /api/tts-models` — Lists available TTS voice models (default `openbmb/VoxCPM2` plus any local fine-tuned MMS folders in `models/`).
+- `GET /api/exercises?exercise_type=sentence&difficulty=beginner&category=...&audio_only=true&page=1&page_size=12` — Lists active exercises. **Never exposes `reference_text`.**
+- `GET /api/exercises/random?exercise_type=...&difficulty=...&category=...` — Returns one random active exercise. **Never exposes `reference_text`.**
+- `GET /api/exercises/{exercise_id}` — Returns one active exercise, including `available_models` (generated voice variants). **Never exposes `reference_text`.**
+- `GET /api/audio/{exercise_id}` (optional `?model=<model_id>`) — Streams the generated `.wav` audio file from disk or MinIO (`audio/wav`).
 
-### Dictation Evaluation
+### Dictation & Handwriting OCR
 - `POST /api/dictation/submit`
-  - Request JSON: `{ "session_id": "...", "exercise_id": "...", "submitted_answer": "...", "client_attempt_id": "..." }`. `client_attempt_id` is optional but recommended; reuse it when retrying the same submission to prevent duplicate history records.
-  - Evaluates against `reference_text` using Khmer-aware NFC normalization and Unicode code-point Levenshtein alignment (`CER = (S + D + I) / N * 100`, `Accuracy = max(0, 100 - CER)`), persists the attempt in `exercise_attempts`, and returns `reference_text`, `cer`, `accuracy`, `substitutions`, `deletions`, `insertions`, and detailed `error_details`.
+  - Body: `{ "session_id": "...", "exercise_id": "...", "submitted_answer": "...", "client_attempt_id": "..." }`
+  - Grades the answer against `reference_text` using Khmer-aware Character Error Rate (CER), saves the attempt, and returns `reference_text`, `cer`, `accuracy`, error counts, and detailed character diff.
+  - Reusing `client_attempt_id` prevents duplicate records on retry.
 - `POST /api/dictation/recognize-handwriting`
-  - Request JSON: `{ "image_base64": "...", "line_images_base64": ["..."], "multi_line": false, "join_mode": "auto" }` (provide either `image_base64` or up to 12 `line_images_base64` items; each image is capped at 7M base64 chars / 5 MB decoded).
-  - Runs the CPU Khmer handwriting OCR model and returns `{ "text": "...", "line_count": 1, "lines": ["..."], "model_id": "mengheang/khmer-handwritten-ocr" }`. Returns `503` when the OCR model or its dependencies are unavailable on the server.
+  - Body: `{ "image_base64": "...", "line_images_base64": ["..."], "multi_line": false, "join_mode": "auto" }` (up to 12 lines; max 5 MB per image).
+  - Runs the CPU Khmer OCR model (`mengheang/khmer-handwritten-ocr`) and returns `{ "text": "...", "line_count": 1, "lines": ["..."], "model_id": "..." }`.
 
-All API responses include an `X-Request-ID` header. Clients may send a safe request ID for troubleshooting; otherwise the backend generates one.
+### Admin Endpoints (`Authorization: Bearer <ADMIN_API_KEY>`)
+- `GET /api/admin/exercises` — Lists all exercises (including drafts and archived) with `available_models` and TTS job status.
+- `GET /api/admin/exercises/{exercise_id}` — Gets details for one exercise.
+- `POST /api/admin/exercises` — Creates a new draft exercise.
+- `PATCH /api/admin/exercises/{exercise_id}` — Edits an exercise and returns it to draft.
+- `DELETE /api/admin/exercises/{exercise_id}` — Archives an exercise.
+- `POST /api/admin/exercises/{exercise_id}/generate-audio?model=<model_id>` — Queues a background TTS job in Redis (returns the active job if one is already running for that exercise and model).
+- `GET /api/admin/exercises/{exercise_id}/audio?model=<model_id>` — Streams audio for admin preview (works on unpublished drafts).
+- `GET /api/admin/exercises/{exercise_id}/audio/diagnostics?model=<model_id>` — Returns real measured WAV stats (duration, sample rate, file size, RMS, peak, silence check, and validation issues).
+- `POST /api/admin/exercises/{exercise_id}/approve` — Validates audio and publishes the exercise for students.
+- `POST /api/admin/exercises/{exercise_id}/reject` — Marks the exercise rejected and hides it from students.
+
+Every response includes an `X-Request-ID` header for debugging.

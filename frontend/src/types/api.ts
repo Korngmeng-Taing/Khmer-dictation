@@ -23,6 +23,7 @@ export interface AdminExercise {
   tts_completed_at: string | null;
   tts_generation_seconds: number | null;
   tts_error: string | null;
+  available_models?: string[];
 }
 
 export interface AdminAudioDiagnostics {
@@ -56,6 +57,21 @@ export interface SessionInfo {
   privacy_notice: string;
 }
 
+export interface ExerciseAudioVariant {
+  model_id: string;
+  label: string;
+  audio_url: string;
+  duration: number | null;
+  is_default: boolean;
+}
+
+export interface TTSModelOption {
+  id: string;
+  label: string;
+  backend: string;
+  is_default: boolean;
+}
+
 export interface ExercisePublic {
   id: string;
   exercise_type: ExerciseType;
@@ -69,6 +85,7 @@ export interface ExercisePublic {
   topic: string | null;
   subtopic: string | null;
   definition?: string | null;
+  available_models?: ExerciseAudioVariant[];
 }
 
 export interface ExerciseListResponse {

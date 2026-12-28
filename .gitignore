@@ -33,7 +33,11 @@ data/lora/
 audio/generated/*
 
 # Local model weights (large binary artifacts)
-models/*.safetensors
+models/**/*.safetensors
+models/**/*.pt
+models/**/*.bin
+models/**/*.onnx
+*.part
 
 # IDE & OS
 .vscode/

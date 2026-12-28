@@ -11,3 +11,4 @@ soundfile>=0.12.1
 numpy>=1.26.0
 huggingface_hub>=0.27.1
 safetensors>=0.4.5
+transformers>=4.46.0
